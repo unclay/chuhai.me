@@ -1,24 +1,25 @@
 # 出海漂流
 
-个人导航站 + 便签。适配 Cloudflare 新版统一应用（Workers + 静态资源 + D1）。
+个人导航站 + 便签。Cloudflare 新版统一应用（Workers + 静态资源 + D1）。
 
-## Dashboard 创建应用时怎么填
+## 创建应用时怎么填
 
 | 项 | 填什么 |
 |---|---|
 | 项目名称 | `chuhai-me` |
 | 构建命令 | `npm run build` |
 | 部署命令 | `npx wrangler deploy` |
-| 预览命令 | 保持默认即可（如 `npx wrangler versions upload` / `npx wrangler preview`） |
+| 预览命令 | 保持默认 |
 | 根目录 | `/` |
 
-建好后到项目设置里：
+## 部署后点选绑定（不用改代码贴 ID）
 
-1. **Bindings** → D1，变量名必须是 `DB`（可新建空库）
-2. **Variables / Secrets** → `ADMIN_PASSWORD`、`ADMIN_SECRET`
-3. 重新部署
+1. 打开项目 → **Settings → Bindings**
+2. 添加 **D1**，Variable name 填 **`DB`**，新建空库或选已有库
+3. 添加环境变量：`ADMIN_PASSWORD`、`ADMIN_SECRET`
+4. 重新部署一次
 
-首次请求会自动建空表，不用跑迁移。
+仓库里的 `wrangler.toml` **故意不写**生产 `database_id`，避免假 ID 把部署搞挂；库在控制台绑定即可。首次请求会自动建空表。
 
 ## 本地开发
 
@@ -28,12 +29,8 @@ npm run build
 npm run dev:api
 ```
 
-另开终端：
-
-```bash
-npm run dev
-```
+另开终端：`npm run dev`
 
 - 前台：http://127.0.0.1:5173
-- 便签：http://127.0.0.1:5173/notes
-- 后台：http://127.0.0.1:5173/admin
+- 便签：`/notes`
+- 后台：`/admin`

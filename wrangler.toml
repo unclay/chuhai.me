@@ -7,11 +7,17 @@ directory = "./dist"
 binding = "ASSETS"
 not_found_handling = "single-page-application"
 
-[[d1_databases]]
+# 生产 D1：在 Dashboard → 项目 → Settings → Bindings 里添加
+# Variable name 填 DB，选 Create new / 已有库即可（不用往仓库里贴 database_id）
+#
+# 环境变量：ADMIN_PASSWORD、ADMIN_SECRET
+
+# 仅本地开发用
+[env.local]
+name = "chuhai-me-local"
+
+[[env.local.d1_databases]]
 binding = "DB"
-database_name = "chuhai-me"
+database_name = "chuhai-me-local"
 database_id = "00000000-0000-0000-0000-000000000001"
 migrations_dir = "migrations"
-
-# 本地用 .dev.vars；Dashboard 环境变量配置：
-# ADMIN_PASSWORD、ADMIN_SECRET
