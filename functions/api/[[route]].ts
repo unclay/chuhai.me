@@ -10,6 +10,7 @@ import {
   verifySessionToken,
 } from '../auth'
 import { getNote, listNotes, listTags, setNoteTags } from '../notes'
+import { ensureSchema } from '../schema'
 import type { CategoryRow, Env, LinkRow } from '../types'
 
 type Variables = {
@@ -19,6 +20,11 @@ type Variables = {
 const app = new Hono<{ Bindings: Env; Variables: Variables }>().basePath('/api')
 
 app.use('*', cors({ origin: (origin) => origin || '*', credentials: true }))
+
+app.use('*', async (c, next) => {
+  await ensureSchema(c.env.DB)
+  await next()
+})
 
 async function requireAuth(c: {
   req: { header: (name: string) => string | undefined }
