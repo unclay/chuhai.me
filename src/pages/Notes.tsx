@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { SetupBanner } from '../components/SetupBanner'
 import { SiteHeader } from '../components/SiteHeader'
 import { api } from '../lib/api'
 import type { NoteItem, TagCount } from '../types'
@@ -13,6 +14,26 @@ export function Notes() {
   const [activeTag, setActiveTag] = useState<string | null>(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
+  const [adminConfigured, setAdminConfigured] = useState(true)
+  const [dbConfigured, setDbConfigured] = useState(true)
+
+  useEffect(() => {
+    let cancelled = false
+    ;(async () => {
+      try {
+        const status = await api.getStatus()
+        if (!cancelled) {
+          setAdminConfigured(status.adminConfigured)
+          setDbConfigured(status.dbConfigured)
+        }
+      } catch {
+        if (!cancelled) setAdminConfigured(false)
+      }
+    })()
+    return () => {
+      cancelled = true
+    }
+  }, [])
 
   useEffect(() => {
     let cancelled = false
@@ -39,6 +60,7 @@ export function Notes() {
   return (
     <div className="page notes">
       <SiteHeader />
+      <SetupBanner adminConfigured={adminConfigured} dbConfigured={dbConfigured} />
 
       <section className="notes-hero">
         <h2 className="notes-hero__title">便签</h2>

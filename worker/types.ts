@@ -1,8 +1,8 @@
 export type Env = {
-  DB: D1Database
+  DB?: D1Database
   ASSETS: Fetcher
-  ADMIN_PASSWORD: string
-  ADMIN_SECRET: string
+  ADMIN_PASSWORD?: string
+  ADMIN_SECRET?: string
 }
 
 export type CategoryRow = {

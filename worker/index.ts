@@ -18,9 +18,16 @@ type Variables = {
 
 const api = new Hono<{ Bindings: Env; Variables: Variables }>()
 
+function isAdminConfigured(env: Env) {
+  return Boolean(env.ADMIN_PASSWORD?.trim() && env.ADMIN_SECRET?.trim())
+}
+
 api.use('*', cors({ origin: (origin) => origin || '*', credentials: true }))
 
 api.use('*', async (c, next) => {
+  if (!c.env.DB) {
+    return c.json({ error: '未绑定 D1 数据库，请确认部署已自动创建 DB 绑定' }, 503)
+  }
   await ensureSchema(c.env.DB)
   await next()
 })
@@ -31,6 +38,9 @@ async function requireAuth(c: {
   json: (body: unknown, status?: number) => Response
   set: (key: 'authed', value: boolean) => void
 }): Promise<Response | null> {
+  if (!isAdminConfigured(c.env)) {
+    return c.json({ error: '请先在 Cloudflare 配置 ADMIN_PASSWORD、ADMIN_SECRET' }, 503)
+  }
   const token = parseCookie(c.req.header('Cookie') ?? null, COOKIE_NAME)
   const ok = await verifySessionToken(c.env.ADMIN_SECRET, token)
   if (!ok) return c.json({ error: '未登录' }, 401)
@@ -56,12 +66,21 @@ api.get('/nav', async (c) => {
 })
 
 api.get('/admin/me', async (c) => {
+  if (!isAdminConfigured(c.env)) {
+    return c.json({ authenticated: false, adminConfigured: false })
+  }
   const token = parseCookie(c.req.header('Cookie') ?? null, COOKIE_NAME)
   const ok = await verifySessionToken(c.env.ADMIN_SECRET, token)
-  return c.json({ authenticated: ok })
+  return c.json({ authenticated: ok, adminConfigured: true })
 })
 
 api.post('/admin/login', async (c) => {
+  if (!isAdminConfigured(c.env)) {
+    return c.json(
+      { error: '尚未配置后台密钥。请到 Cloudflare 项目 Settings → Variables，添加 ADMIN_PASSWORD 和 ADMIN_SECRET 后重新部署。' },
+      503,
+    )
+  }
   const body = await c.req.json<{ password?: string }>().catch(() => ({} as { password?: string }))
   if (!body.password || body.password !== c.env.ADMIN_PASSWORD) {
     return c.json({ error: '密码错误' }, 401)
@@ -277,7 +296,23 @@ api.delete('/admin/notes/:id', async (c) => {
 })
 
 const app = new Hono<{ Bindings: Env }>()
+
+app.use('/api/*', cors({ origin: (origin) => origin || '*', credentials: true }))
+
+// 配置检查：公开接口，免登录，不依赖 D1 / 不校验 Cookie
+app.get('/api/status', (c) =>
+  c.json({
+    adminConfigured: isAdminConfigured(c.env),
+    dbConfigured: Boolean(c.env.DB),
+  }),
+)
+
 app.route('/api', api)
-app.all('*', (c) => c.env.ASSETS.fetch(c.req.raw))
+app.all('*', (c) => {
+  if (!c.env.ASSETS) {
+    return c.json({ error: '静态资源未绑定' }, 500)
+  }
+  return c.env.ASSETS.fetch(c.req.raw)
+})
 
 export default app

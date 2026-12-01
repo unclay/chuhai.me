@@ -1,5 +1,6 @@
 import { useEffect, useState, type FormEvent } from 'react'
 import { Link } from 'react-router-dom'
+import { SetupBanner } from '../components/SetupBanner'
 import { api } from '../lib/api'
 import { ICON_OPTIONS, resolveIcon } from '../lib/icons'
 import type { Category, LinkItem, NoteItem, TagCount } from '../types'
@@ -44,6 +45,8 @@ function parseTagsText(value: string) {
 
 export function Admin() {
   const [checking, setChecking] = useState(true)
+  const [adminConfigured, setAdminConfigured] = useState(true)
+  const [dbConfigured, setDbConfigured] = useState(true)
   const [authed, setAuthed] = useState(false)
   const [password, setPassword] = useState('')
   const [loginError, setLoginError] = useState('')
@@ -79,12 +82,23 @@ export function Admin() {
     let cancelled = false
     ;(async () => {
       try {
+        const status = await api.getStatus()
+        if (cancelled) return
+        setAdminConfigured(status.adminConfigured)
+        setDbConfigured(status.dbConfigured)
+        if (!status.adminConfigured) {
+          setAuthed(false)
+          return
+        }
         const me = await api.me()
         if (cancelled) return
         setAuthed(me.authenticated)
         if (me.authenticated) await refreshData()
       } catch {
-        if (!cancelled) setAuthed(false)
+        if (!cancelled) {
+          setAuthed(false)
+          setAdminConfigured(false)
+        }
       } finally {
         if (!cancelled) setChecking(false)
       }
@@ -230,6 +244,36 @@ export function Admin() {
     return (
       <div className="page admin">
         <p className="state-msg">校验登录状态…</p>
+      </div>
+    )
+  }
+
+  if (!adminConfigured || !dbConfigured) {
+    return (
+      <div className="page admin">
+        <header className="admin-top">
+          <div>
+            <Link className="admin-back" to="/">
+              ← 返回前台
+            </Link>
+            <h1>后台管理</h1>
+          </div>
+        </header>
+        <SetupBanner adminConfigured={adminConfigured} dbConfigured={dbConfigured} />
+        <div className="setup-card">
+          <h2>配置完成后才能使用后台</h2>
+          <ol>
+            <li>打开 Cloudflare 对应项目</li>
+            <li>
+              进入 <code>Settings → Variables and Secrets</code>
+            </li>
+            <li>
+              添加 <code>ADMIN_PASSWORD</code>（登录密码）和 <code>ADMIN_SECRET</code>
+              （随机长字符串）
+            </li>
+            <li>保存后重新部署，再刷新本页</li>
+          </ol>
+        </div>
       </div>
     )
   }

@@ -15,8 +15,11 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
 }
 
 export const api = {
+  getStatus: () =>
+    request<{ adminConfigured: boolean; dbConfigured: boolean }>('/api/status'),
   getNav: () => request<{ categories: import('../types').NavCategory[] }>('/api/nav'),
-  me: () => request<{ authenticated: boolean }>('/api/admin/me'),
+  me: () =>
+    request<{ authenticated: boolean; adminConfigured?: boolean }>('/api/admin/me'),
   login: (password: string) =>
     request<{ ok: boolean }>('/api/admin/login', {
       method: 'POST',
