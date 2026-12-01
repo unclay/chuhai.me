@@ -1,6 +1,5 @@
 import { Hono } from 'hono'
 import { cors } from 'hono/cors'
-import { handle } from 'hono/cloudflare-pages'
 import {
   clearSessionCookie,
   COOKIE_NAME,
@@ -8,20 +7,20 @@ import {
   parseCookie,
   sessionCookie,
   verifySessionToken,
-} from '../auth'
-import { getNote, listNotes, listTags, setNoteTags } from '../notes'
-import { ensureSchema } from '../schema'
-import type { CategoryRow, Env, LinkRow } from '../types'
+} from './auth'
+import { getNote, listNotes, listTags, setNoteTags } from './notes'
+import { ensureSchema } from './schema'
+import type { CategoryRow, Env, LinkRow } from './types'
 
 type Variables = {
   authed: boolean
 }
 
-const app = new Hono<{ Bindings: Env; Variables: Variables }>().basePath('/api')
+const api = new Hono<{ Bindings: Env; Variables: Variables }>()
 
-app.use('*', cors({ origin: (origin) => origin || '*', credentials: true }))
+api.use('*', cors({ origin: (origin) => origin || '*', credentials: true }))
 
-app.use('*', async (c, next) => {
+api.use('*', async (c, next) => {
   await ensureSchema(c.env.DB)
   await next()
 })
@@ -39,7 +38,7 @@ async function requireAuth(c: {
   return null
 }
 
-app.get('/nav', async (c) => {
+api.get('/nav', async (c) => {
   const categories = await c.env.DB.prepare(
     'SELECT id, name, description, sort_order FROM categories ORDER BY sort_order ASC, id ASC',
   ).all<CategoryRow>()
@@ -56,13 +55,13 @@ app.get('/nav', async (c) => {
   return c.json({ categories: grouped })
 })
 
-app.get('/admin/me', async (c) => {
+api.get('/admin/me', async (c) => {
   const token = parseCookie(c.req.header('Cookie') ?? null, COOKIE_NAME)
   const ok = await verifySessionToken(c.env.ADMIN_SECRET, token)
   return c.json({ authenticated: ok })
 })
 
-app.post('/admin/login', async (c) => {
+api.post('/admin/login', async (c) => {
   const body = await c.req.json<{ password?: string }>().catch(() => ({} as { password?: string }))
   if (!body.password || body.password !== c.env.ADMIN_PASSWORD) {
     return c.json({ error: '密码错误' }, 401)
@@ -72,12 +71,12 @@ app.post('/admin/login', async (c) => {
   return c.json({ ok: true })
 })
 
-app.post('/admin/logout', async (c) => {
+api.post('/admin/logout', async (c) => {
   c.header('Set-Cookie', clearSessionCookie())
   return c.json({ ok: true })
 })
 
-app.get('/admin/categories', async (c) => {
+api.get('/admin/categories', async (c) => {
   const denied = await requireAuth(c)
   if (denied) return denied
   const rows = await c.env.DB.prepare(
@@ -86,7 +85,7 @@ app.get('/admin/categories', async (c) => {
   return c.json({ categories: rows.results ?? [] })
 })
 
-app.post('/admin/categories', async (c) => {
+api.post('/admin/categories', async (c) => {
   const denied = await requireAuth(c)
   if (denied) return denied
   const body = await c.req.json<{ name?: string; description?: string; sort_order?: number }>()
@@ -99,7 +98,7 @@ app.post('/admin/categories', async (c) => {
   return c.json({ category: result }, 201)
 })
 
-app.put('/admin/categories/:id', async (c) => {
+api.put('/admin/categories/:id', async (c) => {
   const denied = await requireAuth(c)
   if (denied) return denied
   const id = Number(c.req.param('id'))
@@ -119,7 +118,7 @@ app.put('/admin/categories/:id', async (c) => {
   return c.json({ category: row })
 })
 
-app.delete('/admin/categories/:id', async (c) => {
+api.delete('/admin/categories/:id', async (c) => {
   const denied = await requireAuth(c)
   if (denied) return denied
   const id = Number(c.req.param('id'))
@@ -128,7 +127,7 @@ app.delete('/admin/categories/:id', async (c) => {
   return c.json({ ok: true })
 })
 
-app.get('/admin/links', async (c) => {
+api.get('/admin/links', async (c) => {
   const denied = await requireAuth(c)
   if (denied) return denied
   const rows = await c.env.DB.prepare(
@@ -137,7 +136,7 @@ app.get('/admin/links', async (c) => {
   return c.json({ links: rows.results ?? [] })
 })
 
-app.post('/admin/links', async (c) => {
+api.post('/admin/links', async (c) => {
   const denied = await requireAuth(c)
   if (denied) return denied
   const body = await c.req.json<{
@@ -168,7 +167,7 @@ app.post('/admin/links', async (c) => {
   return c.json({ link: result }, 201)
 })
 
-app.put('/admin/links/:id', async (c) => {
+api.put('/admin/links/:id', async (c) => {
   const denied = await requireAuth(c)
   if (denied) return denied
   const id = Number(c.req.param('id'))
@@ -207,7 +206,7 @@ app.put('/admin/links/:id', async (c) => {
   return c.json({ link: row })
 })
 
-app.delete('/admin/links/:id', async (c) => {
+api.delete('/admin/links/:id', async (c) => {
   const denied = await requireAuth(c)
   if (denied) return denied
   const id = Number(c.req.param('id'))
@@ -215,13 +214,13 @@ app.delete('/admin/links/:id', async (c) => {
   return c.json({ ok: true })
 })
 
-app.get('/notes', async (c) => {
+api.get('/notes', async (c) => {
   const tag = c.req.query('tag')?.trim() || undefined
   const [notes, tags] = await Promise.all([listNotes(c.env.DB, tag), listTags(c.env.DB)])
   return c.json({ notes, tags })
 })
 
-app.get('/admin/notes', async (c) => {
+api.get('/admin/notes', async (c) => {
   const denied = await requireAuth(c)
   if (denied) return denied
   const tag = c.req.query('tag')?.trim() || undefined
@@ -229,7 +228,7 @@ app.get('/admin/notes', async (c) => {
   return c.json({ notes, tags })
 })
 
-app.post('/admin/notes', async (c) => {
+api.post('/admin/notes', async (c) => {
   const denied = await requireAuth(c)
   if (denied) return denied
   const body = await c.req.json<{ content?: string; tags?: unknown }>()
@@ -247,7 +246,7 @@ app.post('/admin/notes', async (c) => {
   return c.json({ note }, 201)
 })
 
-app.put('/admin/notes/:id', async (c) => {
+api.put('/admin/notes/:id', async (c) => {
   const denied = await requireAuth(c)
   if (denied) return denied
   const id = Number(c.req.param('id'))
@@ -265,7 +264,7 @@ app.put('/admin/notes/:id', async (c) => {
   return c.json({ note })
 })
 
-app.delete('/admin/notes/:id', async (c) => {
+api.delete('/admin/notes/:id', async (c) => {
   const denied = await requireAuth(c)
   if (denied) return denied
   const id = Number(c.req.param('id'))
@@ -277,4 +276,8 @@ app.delete('/admin/notes/:id', async (c) => {
   return c.json({ ok: true })
 })
 
-export const onRequest = handle(app)
+const app = new Hono<{ Bindings: Env }>()
+app.route('/api', api)
+app.all('*', (c) => c.env.ASSETS.fetch(c.req.raw))
+
+export default app
