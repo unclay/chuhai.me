@@ -1,0 +1,12 @@
+name = "chuhai-nav"
+compatibility_date = "2025-02-24"
+pages_build_output_dir = "dist"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "chuhai-nav"
+database_id = "00000000-0000-0000-0000-000000000001"
+migrations_dir = "migrations"
+
+# 本地用 .dev.vars；生产用 Dashboard Secrets / wrangler pages secret
+# 必填：ADMIN_PASSWORD、ADMIN_SECRET
