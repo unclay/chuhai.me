@@ -1,6 +1,8 @@
 name = "chuhai-me"
 main = "worker/index.ts"
 compatibility_date = "2025-02-24"
+# Dashboard 里配的普通 Variables 默认会在 wrangler deploy 时被清掉；保留它们
+keep_vars = true
 
 [assets]
 directory = "./dist"

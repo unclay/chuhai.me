@@ -366,7 +366,7 @@ export function Admin() {
               添加 <code>ADMIN_PASSWORD</code>（登录密码）和 <code>ADMIN_SECRET</code>
               （随机长字符串）
             </li>
-            <li>保存后重新部署，再刷新本页</li>
+            <li>建议加成 Secrets，保存后重新部署，再刷新本页</li>
           </ol>
         </div>
       </div>

@@ -21,6 +21,8 @@
 - `ADMIN_PASSWORD`
 - `ADMIN_SECRET`
 
+建议加成 **Secrets**（加密变量）。普通 Variables 在未开启保留时，会被 `wrangler deploy` 清掉，所以每次重新部署都要再填一遍。仓库已设置 `keep_vars = true`，之后 Dashboard 里配过的 Variables 会保留。
+
 首次请求会自动建空表，并创建默认项目 `default`（本站导航/便签）。登录后台 → **MCP 项目** 可复制默认项目的 MCP 地址，也可新建其他项目。
 
 ## 多项目怎么用
