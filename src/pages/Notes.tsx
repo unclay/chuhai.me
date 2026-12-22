@@ -1,7 +1,13 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { SetupBanner } from '../components/SetupBanner'
 import { SiteHeader } from '../components/SiteHeader'
 import { api } from '../lib/api'
+import {
+  readNotesCache,
+  readStatusCache,
+  runWhenIdle,
+  writeLocal,
+} from '../lib/localData'
 import type { NoteItem, TagCount } from '../types'
 
 function formatTime(value: string) {
@@ -9,53 +15,78 @@ function formatTime(value: string) {
 }
 
 export function Notes() {
-  const [notes, setNotes] = useState<NoteItem[]>([])
-  const [tags, setTags] = useState<TagCount[]>([])
+  const [cachedNotes] = useState(() => readNotesCache())
+  const [cachedStatus] = useState(() => readStatusCache())
+  const [notes, setNotes] = useState<NoteItem[]>(cachedNotes?.notes ?? [])
+  const [tags, setTags] = useState<TagCount[]>(cachedNotes?.tags ?? [])
   const [activeTag, setActiveTag] = useState<string | null>(null)
-  const [loading, setLoading] = useState(true)
+  const [loading, setLoading] = useState(!cachedNotes)
   const [error, setError] = useState('')
-  const [adminConfigured, setAdminConfigured] = useState(true)
-  const [dbConfigured, setDbConfigured] = useState(true)
+  const [adminConfigured, setAdminConfigured] = useState(cachedStatus?.adminConfigured ?? true)
+  const [dbConfigured, setDbConfigured] = useState(cachedStatus?.dbConfigured ?? true)
+
+  const visibleNotes = useMemo(
+    () => (activeTag ? notes.filter((note) => note.tags.includes(activeTag)) : notes),
+    [activeTag, notes],
+  )
 
   useEffect(() => {
     let cancelled = false
-    ;(async () => {
-      try {
-        const status = await api.getStatus()
-        if (!cancelled) {
-          setAdminConfigured(status.adminConfigured)
-          setDbConfigured(status.dbConfigured)
-        }
-      } catch {
-        if (!cancelled) setAdminConfigured(false)
+
+    function applyCache() {
+      const cached = readNotesCache()
+      const status = readStatusCache()
+      if (cached) {
+        setNotes(cached.notes)
+        setTags(cached.tags)
+        setLoading(false)
       }
-    })()
-    return () => {
-      cancelled = true
+      if (status) {
+        setAdminConfigured(status.adminConfigured)
+        setDbConfigured(status.dbConfigured)
+      }
     }
-  }, [])
 
-  useEffect(() => {
-    let cancelled = false
-    ;(async () => {
-      setLoading(true)
-      setError('')
+    async function refresh() {
       try {
-        const data = await api.getNotes(activeTag ?? undefined)
-        if (!cancelled) {
-          setNotes(data.notes)
-          setTags(data.tags)
-        }
+        const [status, data] = await Promise.all([api.getStatus(), api.getNotes()])
+        if (cancelled) return
+        writeLocal('status', status)
+        writeLocal('notes', data)
+        setAdminConfigured(status.adminConfigured)
+        setDbConfigured(status.dbConfigured)
+        setNotes(data.notes)
+        setTags(data.tags)
+        setError('')
       } catch (err) {
-        if (!cancelled) setError(err instanceof Error ? err.message : '加载失败')
+        if (!cancelled) {
+          if (!readNotesCache()) {
+            setAdminConfigured(false)
+            setError(err instanceof Error ? err.message : '加载失败')
+          }
+        }
       } finally {
         if (!cancelled) setLoading(false)
       }
-    })()
+    }
+
+    window.addEventListener('chuhai:local-updated', applyCache)
+
+    let cancelIdle: (() => void) | undefined
+    if (cachedNotes) {
+      cancelIdle = runWhenIdle(() => {
+        void refresh()
+      })
+    } else {
+      void refresh()
+    }
+
     return () => {
       cancelled = true
+      cancelIdle?.()
+      window.removeEventListener('chuhai:local-updated', applyCache)
     }
-  }, [activeTag])
+  }, [cachedNotes])
 
   return (
     <div className="page notes">
@@ -91,10 +122,10 @@ export function Notes() {
       <main className="notes-list">
         {loading && <p className="state-msg">加载中…</p>}
         {error && <p className="state-msg state-msg--error">{error}</p>}
-        {!loading && !error && notes.length === 0 && (
+        {!loading && !error && visibleNotes.length === 0 && (
           <p className="state-msg">还没有便签，去后台随手记一条吧。</p>
         )}
-        {notes.map((note) => (
+        {visibleNotes.map((note) => (
           <article key={note.id} className="note-card">
             <p className="note-card__content">{note.content}</p>
             <div className="note-card__meta">
