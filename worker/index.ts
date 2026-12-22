@@ -8,12 +8,52 @@ import {
   sessionCookie,
   verifySessionToken,
 } from './auth'
-import { getNote, listNotes, listTags, setNoteTags } from './notes'
+import { handleMcp } from './mcp'
 import { ensureSchema } from './schema'
-import type { CategoryRow, Env, LinkRow } from './types'
+import {
+  createCategory,
+  createLink,
+  createNote,
+  createProject,
+  deleteCategory,
+  deleteLink,
+  deleteNote,
+  deleteProject,
+  getDefaultProject,
+  listCategories,
+  listLinks,
+  listNav,
+  listNotes,
+  listProjects,
+  listTags,
+  rotateProjectToken,
+  updateCategory,
+  updateLink,
+  updateNote,
+  updateProject,
+} from './store'
+import type { Env } from './types'
+import { StoreError } from './types'
+import v1 from './v1'
 
 type Variables = {
   authed: boolean
+}
+
+const corsOptions = {
+  origin: (origin: string) => origin || '*',
+  credentials: true,
+  allowHeaders: [
+    'Content-Type',
+    'Authorization',
+    'Accept',
+    'X-API-Token',
+    'X-API-Key',
+    'MCP-Protocol-Version',
+    'Mcp-Session-Id',
+    'Mcp-Method',
+    'Mcp-Name',
+  ],
 }
 
 const api = new Hono<{ Bindings: Env; Variables: Variables }>()
@@ -22,13 +62,18 @@ function isAdminConfigured(env: Env) {
   return Boolean(env.ADMIN_PASSWORD?.trim() && env.ADMIN_SECRET?.trim())
 }
 
-api.use('*', cors({ origin: (origin) => origin || '*', credentials: true }))
+function fail(err: unknown) {
+  if (err instanceof StoreError) return { error: err.message, status: err.status }
+  return { error: err instanceof Error ? err.message : '请求失败', status: 500 }
+}
+
+api.use('*', cors(corsOptions))
 
 api.use('*', async (c, next) => {
   if (!c.env.DB) {
     return c.json({ error: '未绑定 D1 数据库，请确认部署已自动创建 DB 绑定' }, 503)
   }
-  await ensureSchema(c.env.DB)
+  await ensureSchema(c.env.DB, c.env)
   await next()
 })
 
@@ -42,27 +87,20 @@ async function requireAuth(c: {
     return c.json({ error: '请先在 Cloudflare 配置 ADMIN_PASSWORD、ADMIN_SECRET' }, 503)
   }
   const token = parseCookie(c.req.header('Cookie') ?? null, COOKIE_NAME)
-  const ok = await verifySessionToken(c.env.ADMIN_SECRET, token)
+  const ok = await verifySessionToken(c.env.ADMIN_SECRET!, token)
   if (!ok) return c.json({ error: '未登录' }, 401)
   c.set('authed', true)
   return null
 }
 
+async function defaultProjectId(db: D1Database) {
+  const project = await getDefaultProject(db)
+  return project.id
+}
+
 api.get('/nav', async (c) => {
-  const categories = await c.env.DB.prepare(
-    'SELECT id, name, description, sort_order FROM categories ORDER BY sort_order ASC, id ASC',
-  ).all<CategoryRow>()
-
-  const links = await c.env.DB.prepare(
-    'SELECT id, category_id, name, description, url, icon, sort_order FROM links ORDER BY sort_order ASC, id ASC',
-  ).all<LinkRow>()
-
-  const grouped = (categories.results ?? []).map((cat) => ({
-    ...cat,
-    links: (links.results ?? []).filter((link) => link.category_id === cat.id),
-  }))
-
-  return c.json({ categories: grouped })
+  const categories = await listNav(c.env.DB!, await defaultProjectId(c.env.DB!))
+  return c.json({ categories })
 })
 
 api.get('/admin/me', async (c) => {
@@ -70,7 +108,7 @@ api.get('/admin/me', async (c) => {
     return c.json({ authenticated: false, adminConfigured: false })
   }
   const token = parseCookie(c.req.header('Cookie') ?? null, COOKIE_NAME)
-  const ok = await verifySessionToken(c.env.ADMIN_SECRET, token)
+  const ok = await verifySessionToken(c.env.ADMIN_SECRET!, token)
   return c.json({ authenticated: ok, adminConfigured: true })
 })
 
@@ -85,7 +123,7 @@ api.post('/admin/login', async (c) => {
   if (!body.password || body.password !== c.env.ADMIN_PASSWORD) {
     return c.json({ error: '密码错误' }, 401)
   }
-  const token = await createSessionToken(c.env.ADMIN_SECRET)
+  const token = await createSessionToken(c.env.ADMIN_SECRET!)
   c.header('Set-Cookie', sessionCookie(token))
   return c.json({ ok: true })
 })
@@ -95,147 +133,185 @@ api.post('/admin/logout', async (c) => {
   return c.json({ ok: true })
 })
 
+api.get('/admin/projects', async (c) => {
+  const denied = await requireAuth(c)
+  if (denied) return denied
+  const projects = await listProjects(c.env.DB!, c.env.ADMIN_SECRET)
+  return c.json({
+    projects,
+    mcp_path: '/mcp',
+    api_path: '/api/v1',
+  })
+})
+
+api.post('/admin/projects', async (c) => {
+  const denied = await requireAuth(c)
+  if (denied) return denied
+  try {
+    const body = await c.req.json<{ name?: string; slug?: string }>()
+    const project = await createProject(c.env.DB!, body, c.env.ADMIN_SECRET)
+    return c.json({ project }, 201)
+  } catch (err) {
+    const { error, status } = fail(err)
+    return c.json({ error }, status as 400)
+  }
+})
+
+api.put('/admin/projects/:id', async (c) => {
+  const denied = await requireAuth(c)
+  if (denied) return denied
+  try {
+    const body = await c.req.json<{ name?: string; slug?: string }>()
+    const project = await updateProject(c.env.DB!, Number(c.req.param('id')), body, c.env.ADMIN_SECRET)
+    return c.json({ project })
+  } catch (err) {
+    const { error, status } = fail(err)
+    return c.json({ error }, status as 400)
+  }
+})
+
+api.post('/admin/projects/:id/rotate-token', async (c) => {
+  const denied = await requireAuth(c)
+  if (denied) return denied
+  try {
+    const project = await rotateProjectToken(c.env.DB!, Number(c.req.param('id')), c.env.ADMIN_SECRET)
+    return c.json({ project })
+  } catch (err) {
+    const { error, status } = fail(err)
+    return c.json({ error }, status as 400)
+  }
+})
+
+api.delete('/admin/projects/:id', async (c) => {
+  const denied = await requireAuth(c)
+  if (denied) return denied
+  try {
+    await deleteProject(c.env.DB!, Number(c.req.param('id')))
+    return c.json({ ok: true })
+  } catch (err) {
+    const { error, status } = fail(err)
+    return c.json({ error }, status as 400)
+  }
+})
+
 api.get('/admin/categories', async (c) => {
   const denied = await requireAuth(c)
   if (denied) return denied
-  const rows = await c.env.DB.prepare(
-    'SELECT id, name, description, sort_order FROM categories ORDER BY sort_order ASC, id ASC',
-  ).all<CategoryRow>()
-  return c.json({ categories: rows.results ?? [] })
+  const categories = await listCategories(c.env.DB!, await defaultProjectId(c.env.DB!))
+  return c.json({ categories })
 })
 
 api.post('/admin/categories', async (c) => {
   const denied = await requireAuth(c)
   if (denied) return denied
-  const body = await c.req.json<{ name?: string; description?: string; sort_order?: number }>()
-  if (!body.name?.trim()) return c.json({ error: '名称必填' }, 400)
-  const result = await c.env.DB.prepare(
-    'INSERT INTO categories (name, description, sort_order) VALUES (?, ?, ?) RETURNING id, name, description, sort_order',
-  )
-    .bind(body.name.trim(), body.description?.trim() ?? '', body.sort_order ?? 0)
-    .first<CategoryRow>()
-  return c.json({ category: result }, 201)
+  try {
+    const body = await c.req.json<{ name?: string; description?: string; sort_order?: number }>()
+    const category = await createCategory(c.env.DB!, await defaultProjectId(c.env.DB!), body)
+    return c.json({ category }, 201)
+  } catch (err) {
+    const { error, status } = fail(err)
+    return c.json({ error }, status as 400)
+  }
 })
 
 api.put('/admin/categories/:id', async (c) => {
   const denied = await requireAuth(c)
   if (denied) return denied
-  const id = Number(c.req.param('id'))
-  const body = await c.req.json<{ name?: string; description?: string; sort_order?: number }>()
-  if (!body.name?.trim()) return c.json({ error: '名称必填' }, 400)
-  await c.env.DB.prepare(
-    'UPDATE categories SET name = ?, description = ?, sort_order = ? WHERE id = ?',
-  )
-    .bind(body.name.trim(), body.description?.trim() ?? '', body.sort_order ?? 0, id)
-    .run()
-  const row = await c.env.DB.prepare(
-    'SELECT id, name, description, sort_order FROM categories WHERE id = ?',
-  )
-    .bind(id)
-    .first<CategoryRow>()
-  if (!row) return c.json({ error: '分类不存在' }, 404)
-  return c.json({ category: row })
+  try {
+    const body = await c.req.json<{ name?: string; description?: string; sort_order?: number }>()
+    const category = await updateCategory(
+      c.env.DB!,
+      await defaultProjectId(c.env.DB!),
+      Number(c.req.param('id')),
+      body,
+    )
+    return c.json({ category })
+  } catch (err) {
+    const { error, status } = fail(err)
+    return c.json({ error }, status as 400)
+  }
 })
 
 api.delete('/admin/categories/:id', async (c) => {
   const denied = await requireAuth(c)
   if (denied) return denied
-  const id = Number(c.req.param('id'))
-  await c.env.DB.prepare('DELETE FROM links WHERE category_id = ?').bind(id).run()
-  await c.env.DB.prepare('DELETE FROM categories WHERE id = ?').bind(id).run()
-  return c.json({ ok: true })
+  try {
+    await deleteCategory(c.env.DB!, await defaultProjectId(c.env.DB!), Number(c.req.param('id')))
+    return c.json({ ok: true })
+  } catch (err) {
+    const { error, status } = fail(err)
+    return c.json({ error }, status as 400)
+  }
 })
 
 api.get('/admin/links', async (c) => {
   const denied = await requireAuth(c)
   if (denied) return denied
-  const rows = await c.env.DB.prepare(
-    'SELECT id, category_id, name, description, url, icon, sort_order FROM links ORDER BY sort_order ASC, id ASC',
-  ).all<LinkRow>()
-  return c.json({ links: rows.results ?? [] })
+  const links = await listLinks(c.env.DB!, await defaultProjectId(c.env.DB!))
+  return c.json({ links })
 })
 
 api.post('/admin/links', async (c) => {
   const denied = await requireAuth(c)
   if (denied) return denied
-  const body = await c.req.json<{
-    category_id?: number
-    name?: string
-    description?: string
-    url?: string
-    icon?: string
-    sort_order?: number
-  }>()
-  if (!body.category_id || !body.name?.trim() || !body.url?.trim()) {
-    return c.json({ error: '分类、名称、链接必填' }, 400)
+  try {
+    const body = await c.req.json<{
+      category_id?: number
+      name?: string
+      description?: string
+      url?: string
+      icon?: string
+      sort_order?: number
+    }>()
+    const link = await createLink(c.env.DB!, await defaultProjectId(c.env.DB!), body)
+    return c.json({ link }, 201)
+  } catch (err) {
+    const { error, status } = fail(err)
+    return c.json({ error }, status as 400)
   }
-  const result = await c.env.DB.prepare(
-    `INSERT INTO links (category_id, name, description, url, icon, sort_order)
-     VALUES (?, ?, ?, ?, ?, ?)
-     RETURNING id, category_id, name, description, url, icon, sort_order`,
-  )
-    .bind(
-      body.category_id,
-      body.name.trim(),
-      body.description?.trim() ?? '',
-      body.url.trim(),
-      body.icon?.trim() || 'link',
-      body.sort_order ?? 0,
-    )
-    .first<LinkRow>()
-  return c.json({ link: result }, 201)
 })
 
 api.put('/admin/links/:id', async (c) => {
   const denied = await requireAuth(c)
   if (denied) return denied
-  const id = Number(c.req.param('id'))
-  const body = await c.req.json<{
-    category_id?: number
-    name?: string
-    description?: string
-    url?: string
-    icon?: string
-    sort_order?: number
-  }>()
-  if (!body.category_id || !body.name?.trim() || !body.url?.trim()) {
-    return c.json({ error: '分类、名称、链接必填' }, 400)
-  }
-  await c.env.DB.prepare(
-    `UPDATE links
-     SET category_id = ?, name = ?, description = ?, url = ?, icon = ?, sort_order = ?
-     WHERE id = ?`,
-  )
-    .bind(
-      body.category_id,
-      body.name.trim(),
-      body.description?.trim() ?? '',
-      body.url.trim(),
-      body.icon?.trim() || 'link',
-      body.sort_order ?? 0,
-      id,
+  try {
+    const body = await c.req.json<{
+      category_id?: number
+      name?: string
+      description?: string
+      url?: string
+      icon?: string
+      sort_order?: number
+    }>()
+    const link = await updateLink(
+      c.env.DB!,
+      await defaultProjectId(c.env.DB!),
+      Number(c.req.param('id')),
+      body,
     )
-    .run()
-  const row = await c.env.DB.prepare(
-    'SELECT id, category_id, name, description, url, icon, sort_order FROM links WHERE id = ?',
-  )
-    .bind(id)
-    .first<LinkRow>()
-  if (!row) return c.json({ error: '链接不存在' }, 404)
-  return c.json({ link: row })
+    return c.json({ link })
+  } catch (err) {
+    const { error, status } = fail(err)
+    return c.json({ error }, status as 400)
+  }
 })
 
 api.delete('/admin/links/:id', async (c) => {
   const denied = await requireAuth(c)
   if (denied) return denied
-  const id = Number(c.req.param('id'))
-  await c.env.DB.prepare('DELETE FROM links WHERE id = ?').bind(id).run()
-  return c.json({ ok: true })
+  try {
+    await deleteLink(c.env.DB!, await defaultProjectId(c.env.DB!), Number(c.req.param('id')))
+    return c.json({ ok: true })
+  } catch (err) {
+    const { error, status } = fail(err)
+    return c.json({ error }, status as 400)
+  }
 })
 
 api.get('/notes', async (c) => {
   const tag = c.req.query('tag')?.trim() || undefined
-  const [notes, tags] = await Promise.all([listNotes(c.env.DB, tag), listTags(c.env.DB)])
+  const projectId = await defaultProjectId(c.env.DB!)
+  const [notes, tags] = await Promise.all([listNotes(c.env.DB!, projectId, tag), listTags(c.env.DB!, projectId)])
   return c.json({ notes, tags })
 })
 
@@ -243,71 +319,100 @@ api.get('/admin/notes', async (c) => {
   const denied = await requireAuth(c)
   if (denied) return denied
   const tag = c.req.query('tag')?.trim() || undefined
-  const [notes, tags] = await Promise.all([listNotes(c.env.DB, tag), listTags(c.env.DB)])
+  const projectId = await defaultProjectId(c.env.DB!)
+  const [notes, tags] = await Promise.all([listNotes(c.env.DB!, projectId, tag), listTags(c.env.DB!, projectId)])
   return c.json({ notes, tags })
 })
 
 api.post('/admin/notes', async (c) => {
   const denied = await requireAuth(c)
   if (denied) return denied
-  const body = await c.req.json<{ content?: string; tags?: unknown }>()
-  if (!body.content?.trim()) return c.json({ error: '内容必填' }, 400)
-  const result = await c.env.DB.prepare(
-    `INSERT INTO notes (content, created_at, updated_at)
-     VALUES (?, datetime('now'), datetime('now'))
-     RETURNING id`,
-  )
-    .bind(body.content.trim())
-    .first<{ id: number }>()
-  if (!result) return c.json({ error: '创建失败' }, 500)
-  await setNoteTags(c.env.DB, result.id, body.tags)
-  const note = await getNote(c.env.DB, result.id)
-  return c.json({ note }, 201)
+  try {
+    const body = await c.req.json<{ content?: string; tags?: unknown }>()
+    const note = await createNote(c.env.DB!, await defaultProjectId(c.env.DB!), body)
+    return c.json({ note }, 201)
+  } catch (err) {
+    const { error, status } = fail(err)
+    return c.json({ error }, status as 400)
+  }
 })
 
 api.put('/admin/notes/:id', async (c) => {
   const denied = await requireAuth(c)
   if (denied) return denied
-  const id = Number(c.req.param('id'))
-  const body = await c.req.json<{ content?: string; tags?: unknown }>()
-  if (!body.content?.trim()) return c.json({ error: '内容必填' }, 400)
-  const existing = await c.env.DB.prepare('SELECT id FROM notes WHERE id = ?').bind(id).first()
-  if (!existing) return c.json({ error: '便签不存在' }, 404)
-  await c.env.DB.prepare(
-    `UPDATE notes SET content = ?, updated_at = datetime('now') WHERE id = ?`,
-  )
-    .bind(body.content.trim(), id)
-    .run()
-  await setNoteTags(c.env.DB, id, body.tags)
-  const note = await getNote(c.env.DB, id)
-  return c.json({ note })
+  try {
+    const body = await c.req.json<{ content?: string; tags?: unknown }>()
+    const note = await updateNote(
+      c.env.DB!,
+      await defaultProjectId(c.env.DB!),
+      Number(c.req.param('id')),
+      body,
+    )
+    return c.json({ note })
+  } catch (err) {
+    const { error, status } = fail(err)
+    return c.json({ error }, status as 400)
+  }
 })
 
 api.delete('/admin/notes/:id', async (c) => {
   const denied = await requireAuth(c)
   if (denied) return denied
-  const id = Number(c.req.param('id'))
-  await c.env.DB.prepare('DELETE FROM note_tags WHERE note_id = ?').bind(id).run()
-  await c.env.DB.prepare('DELETE FROM notes WHERE id = ?').bind(id).run()
-  await c.env.DB.prepare(
-    `DELETE FROM tags WHERE id NOT IN (SELECT DISTINCT tag_id FROM note_tags)`,
-  ).run()
-  return c.json({ ok: true })
+  try {
+    await deleteNote(c.env.DB!, await defaultProjectId(c.env.DB!), Number(c.req.param('id')))
+    return c.json({ ok: true })
+  } catch (err) {
+    const { error, status } = fail(err)
+    return c.json({ error }, status as 400)
+  }
 })
 
 const app = new Hono<{ Bindings: Env }>()
 
-app.use('/api/*', cors({ origin: (origin) => origin || '*', credentials: true }))
+app.use('/api/*', cors(corsOptions))
+app.use('/mcp', cors(corsOptions))
+
+app.use('/api/*', async (c, next) => {
+  if (c.req.path === '/api/status') {
+    await next()
+    return
+  }
+  if (!c.env.DB) {
+    return c.json({ error: '未绑定 D1 数据库，请确认部署已自动创建 DB 绑定' }, 503)
+  }
+  await ensureSchema(c.env.DB, c.env)
+  await next()
+})
+
+app.use('/mcp', async (c, next) => {
+  if (!c.env.DB) {
+    return c.json({ error: '未绑定 D1 数据库，请确认部署已自动创建 DB 绑定' }, 503)
+  }
+  await ensureSchema(c.env.DB, c.env)
+  await next()
+})
+
+app.use('/mcp/*', async (c, next) => {
+  if (!c.env.DB) {
+    return c.json({ error: '未绑定 D1 数据库，请确认部署已自动创建 DB 绑定' }, 503)
+  }
+  await ensureSchema(c.env.DB, c.env)
+  await next()
+})
 
 // 配置检查：公开接口，免登录，不依赖 D1 / 不校验 Cookie
 app.get('/api/status', (c) =>
   c.json({
     adminConfigured: isAdminConfigured(c.env),
     dbConfigured: Boolean(c.env.DB),
+    mcp: true,
   }),
 )
 
+app.route('/api/v1', v1)
 app.route('/api', api)
+app.all('/mcp', (c) => handleMcp(c.req.raw, c.env))
+app.all('/mcp/:token', (c) => handleMcp(c.req.raw, c.env))
 app.all('*', (c) => {
   if (!c.env.ASSETS) {
     return c.json({ error: '静态资源未绑定' }, 500)

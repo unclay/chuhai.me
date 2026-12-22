@@ -3,7 +3,7 @@ import { Link } from 'react-router-dom'
 import { SetupBanner } from '../components/SetupBanner'
 import { api } from '../lib/api'
 import { ICON_OPTIONS, resolveIcon } from '../lib/icons'
-import type { Category, LinkItem, NoteItem, TagCount } from '../types'
+import type { Category, LinkItem, NoteItem, ProjectItem, TagCount } from '../types'
 
 type CatForm = {
   id?: number
@@ -39,6 +39,24 @@ const emptyLink = (categoryId = 0): LinkForm => ({
 })
 const emptyNote = (): NoteForm => ({ content: '', tagsText: '' })
 
+function mcpUrl(origin: string, mcpPath: string, token: string) {
+  return `${origin}${mcpPath}?token=${encodeURIComponent(token)}`
+}
+
+function mcpConfigSnippet(origin: string, mcpPath: string, slug: string, token: string) {
+  return JSON.stringify(
+    {
+      mcpServers: {
+        [`chuhai-${slug}`]: {
+          url: mcpUrl(origin, mcpPath, token),
+        },
+      },
+    },
+    null,
+    2,
+  )
+}
+
 function parseTagsText(value: string) {
   return [...new Set(value.split(/[,，\s]+/).map((item) => item.trim()).filter(Boolean))]
 }
@@ -58,21 +76,29 @@ export function Admin() {
   const [linkForm, setLinkForm] = useState<LinkForm>(emptyLink())
   const [noteForm, setNoteForm] = useState<NoteForm>(emptyNote())
   const [message, setMessage] = useState('')
-  const [tab, setTab] = useState<'notes' | 'links' | 'categories'>('notes')
+  const [tab, setTab] = useState<'notes' | 'links' | 'categories' | 'projects'>('notes')
+  const [projects, setProjects] = useState<ProjectItem[]>([])
+  const [mcpPath, setMcpPath] = useState('/mcp')
+  const [apiPath, setApiPath] = useState('/api/v1')
+  const [projectForm, setProjectForm] = useState({ name: '', slug: '' })
   const [linkCategoryFilter, setLinkCategoryFilter] = useState<number | 'all'>('all')
   const [noteTagFilter, setNoteTagFilter] = useState<string | 'all'>('all')
 
   async function refreshData() {
     const tag = noteTagFilter === 'all' ? undefined : noteTagFilter
-    const [cats, linkData, noteData] = await Promise.all([
+    const [cats, linkData, noteData, projectData] = await Promise.all([
       api.listCategories(),
       api.listLinks(),
       api.listNotes(tag),
+      api.listProjects(),
     ])
     setCategories(cats.categories)
     setLinks(linkData.links)
     setNotes(noteData.notes)
     setNoteTags(noteData.tags)
+    setProjects(projectData.projects)
+    setMcpPath(projectData.mcp_path)
+    setApiPath(projectData.api_path)
     if (!linkForm.category_id && cats.categories[0]) {
       setLinkForm((prev) => ({ ...prev, category_id: cats.categories[0].id }))
     }
@@ -128,6 +154,75 @@ export function Admin() {
     setLinks([])
     setNotes([])
     setNoteTags([])
+    setProjects([])
+  }
+
+  async function copyText(value: string, okMessage: string) {
+    try {
+      await navigator.clipboard.writeText(value)
+      setMessage(okMessage)
+      return
+    } catch {
+      // 部分环境禁用 clipboard API，改用选中复制
+    }
+    const helper = document.createElement('textarea')
+    helper.value = value
+    helper.setAttribute('readonly', '')
+    helper.style.position = 'fixed'
+    helper.style.left = '-9999px'
+    document.body.appendChild(helper)
+    helper.select()
+    const ok = document.execCommand('copy')
+    document.body.removeChild(helper)
+    setMessage(ok ? okMessage : '复制失败，请手动选择文本')
+  }
+
+  async function saveProject(e: FormEvent) {
+    e.preventDefault()
+    setMessage('')
+    try {
+      const data = await api.createProject({
+        name: projectForm.name,
+        slug: projectForm.slug || undefined,
+      })
+      setProjectForm({ name: '', slug: '' })
+      setMessage(
+        data.project.token
+          ? `项目已创建，MCP 地址：${mcpUrl(window.location.origin, mcpPath, data.project.token)}`
+          : '项目已创建',
+      )
+      await refreshData()
+    } catch (err) {
+      setMessage(err instanceof Error ? err.message : '保存失败')
+    }
+  }
+
+  async function rotateToken(id: number) {
+    if (!confirm('轮换后旧 Token 立即失效，确认？')) return
+    setMessage('')
+    try {
+      const data = await api.rotateProjectToken(id)
+      setMessage(
+        data.project.token
+          ? `Token 已轮换，MCP 地址：${mcpUrl(window.location.origin, mcpPath, data.project.token)}`
+          : 'Token 已轮换',
+      )
+      await refreshData()
+    } catch (err) {
+      setMessage(err instanceof Error ? err.message : '轮换失败')
+    }
+  }
+
+  async function removeProject(id: number) {
+    if (!confirm('删除项目会同时删除其导航和便签数据，确认？')) return
+    setMessage('')
+    try {
+      await api.deleteProject(id)
+      setMessage('项目已删除')
+      await refreshData()
+    } catch (err) {
+      setMessage(err instanceof Error ? err.message : '删除失败')
+    }
   }
 
   async function saveNote(e: FormEvent) {
@@ -345,6 +440,13 @@ export function Admin() {
         >
           分类
         </button>
+        <button
+          type="button"
+          className={tab === 'projects' ? 'is-active' : ''}
+          onClick={() => setTab('projects')}
+        >
+          MCP 项目
+        </button>
       </div>
 
       {tab === 'notes' && (
@@ -456,6 +558,138 @@ export function Admin() {
               </article>
             ))}
             {notes.length === 0 && <p className="state-msg">暂无便签</p>}
+          </div>
+        </div>
+      )}
+
+      {tab === 'projects' && (
+        <div className="admin-panel">
+          <div className="mcp-help">
+            <h2>MCP 项目管理</h2>
+            <p>
+              内置导航站继续走公开接口，读写默认项目。每个项目有自己的 MCP 地址，Token
+              已经拼在 URL 后面，复制即可接入。HTTP 接口默认用 Header 传 Token，特殊情况再用{' '}
+              <code>?token=</code>。
+            </p>
+            <p>
+              MCP 入口：<code>{`${window.location.origin}${mcpPath}?token=项目Token`}</code>
+            </p>
+          </div>
+
+          <form className="admin-form" onSubmit={saveProject}>
+            <h2>新增 MCP 项目</h2>
+            <label>
+              名称
+              <input
+                value={projectForm.name}
+                onChange={(e) => setProjectForm({ ...projectForm, name: e.target.value })}
+                required
+              />
+            </label>
+            <label>
+              slug（可选，英文标识）
+              <input
+                value={projectForm.slug}
+                onChange={(e) => setProjectForm({ ...projectForm, slug: e.target.value })}
+                placeholder="例如 other-site"
+              />
+            </label>
+            <div className="admin-form__actions">
+              <button type="submit">创建并生成 MCP 地址</button>
+            </div>
+          </form>
+
+          <div className="project-list">
+            {projects.map((project) => {
+              const token = project.token
+              const origin = window.location.origin
+              const fullMcpUrl = token ? mcpUrl(origin, mcpPath, token) : ''
+              return (
+                <article key={project.id} className="project-card">
+                  <div className="project-card__head">
+                    <div>
+                      <h3>
+                        {project.name}
+                        {project.is_default && <span className="project-badge">默认 / 本站</span>}
+                      </h3>
+                      <p>
+                        slug: <code>{project.slug}</code>
+                      </p>
+                    </div>
+                    <div className="admin-table__actions">
+                      <button type="button" onClick={() => rotateToken(project.id)}>
+                        轮换 Token
+                      </button>
+                      {!project.is_default && (
+                        <button
+                          type="button"
+                          className="btn-danger"
+                          onClick={() => removeProject(project.id)}
+                        >
+                          删除
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                  <label className="token-field">
+                    MCP 地址
+                    <div className="token-field__row">
+                      <input
+                        readOnly
+                        value={
+                          fullMcpUrl ||
+                          `${origin}${mcpPath}?token=${project.token_prefix}…（请轮换后查看完整地址）`
+                        }
+                      />
+                      {fullMcpUrl && (
+                        <button
+                          type="button"
+                          onClick={() => copyText(fullMcpUrl, 'MCP 地址已复制')}
+                        >
+                          复制
+                        </button>
+                      )}
+                    </div>
+                  </label>
+                  {token && (
+                    <div className="admin-form__actions">
+                      <button
+                        type="button"
+                        className="btn-ghost"
+                        onClick={() => copyText(fullMcpUrl, 'MCP 地址已复制')}
+                      >
+                        复制 MCP 地址
+                      </button>
+                      <button
+                        type="button"
+                        className="btn-ghost"
+                        onClick={() =>
+                          copyText(
+                            mcpConfigSnippet(origin, mcpPath, project.slug, token),
+                            'MCP 配置已复制',
+                          )
+                        }
+                      >
+                        复制 MCP 配置
+                      </button>
+                      <button
+                        type="button"
+                        className="btn-ghost"
+                        onClick={() =>
+                          copyText(
+                            `curl -H "Authorization: Bearer ${token}" ${origin}${apiPath}/nav`,
+                            '接口示例已复制',
+                          )
+                        }
+                      >
+                        复制接口示例
+                      </button>
+                    </div>
+                  )}
+                </article>
+              )
+            })}
+            {projects.length === 0 && <p className="state-msg">暂无项目</p>}
           </div>
         </div>
       )}

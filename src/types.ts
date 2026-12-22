@@ -38,3 +38,13 @@ export type TagCount = {
   name: string
   count: number
 }
+
+export type ProjectItem = {
+  id: number
+  name: string
+  slug: string
+  is_default: boolean
+  token: string | null
+  token_prefix: string
+  created_at: string
+}

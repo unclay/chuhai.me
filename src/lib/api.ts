@@ -16,7 +16,7 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
 
 export const api = {
   getStatus: () =>
-    request<{ adminConfigured: boolean; dbConfigured: boolean }>('/api/status'),
+    request<{ adminConfigured: boolean; dbConfigured: boolean; mcp?: boolean }>('/api/status'),
   getNav: () => request<{ categories: import('../types').NavCategory[] }>('/api/nav'),
   me: () =>
     request<{ authenticated: boolean; adminConfigured?: boolean }>('/api/admin/me'),
@@ -90,4 +90,26 @@ export const api = {
     }),
   deleteNote: (id: number) =>
     request<{ ok: boolean }>(`/api/admin/notes/${id}`, { method: 'DELETE' }),
+  listProjects: () =>
+    request<{
+      projects: import('../types').ProjectItem[]
+      mcp_path: string
+      api_path: string
+    }>('/api/admin/projects'),
+  createProject: (body: { name: string; slug?: string }) =>
+    request<{ project: import('../types').ProjectItem }>('/api/admin/projects', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+  updateProject: (id: number, body: { name: string; slug?: string }) =>
+    request<{ project: import('../types').ProjectItem }>(`/api/admin/projects/${id}`, {
+      method: 'PUT',
+      body: JSON.stringify(body),
+    }),
+  rotateProjectToken: (id: number) =>
+    request<{ project: import('../types').ProjectItem }>(`/api/admin/projects/${id}/rotate-token`, {
+      method: 'POST',
+    }),
+  deleteProject: (id: number) =>
+    request<{ ok: boolean }>(`/api/admin/projects/${id}`, { method: 'DELETE' }),
 }

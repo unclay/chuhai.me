@@ -25,38 +25,49 @@ function parseTagNames(input: unknown): string[] {
   return []
 }
 
-export async function listTags(db: D1Database): Promise<(TagRow & { count: number })[]> {
+export async function listTags(
+  db: D1Database,
+  projectId: number,
+): Promise<(TagRow & { count: number })[]> {
   const rows = await db
     .prepare(
-      `SELECT t.id, t.name, COUNT(nt.note_id) AS count
+      `SELECT t.id, t.project_id, t.name, COUNT(nt.note_id) AS count
        FROM tags t
        LEFT JOIN note_tags nt ON nt.tag_id = t.id
+       WHERE t.project_id = ?
        GROUP BY t.id
        ORDER BY count DESC, t.name ASC`,
     )
+    .bind(projectId)
     .all<TagRow & { count: number }>()
   return rows.results ?? []
 }
 
-export async function listNotes(db: D1Database, tag?: string): Promise<NoteWithTags[]> {
+export async function listNotes(
+  db: D1Database,
+  projectId: number,
+  tag?: string,
+): Promise<NoteWithTags[]> {
   const notes = tag
     ? await db
         .prepare(
-          `SELECT n.id, n.content, n.created_at, n.updated_at
+          `SELECT n.id, n.project_id, n.content, n.created_at, n.updated_at
            FROM notes n
            INNER JOIN note_tags nt ON nt.note_id = n.id
            INNER JOIN tags t ON t.id = nt.tag_id
-           WHERE t.name = ?
+           WHERE n.project_id = ? AND t.project_id = ? AND t.name = ?
            ORDER BY n.updated_at DESC, n.id DESC`,
         )
-        .bind(tag)
+        .bind(projectId, projectId, tag)
         .all<NoteRow>()
     : await db
         .prepare(
-          `SELECT id, content, created_at, updated_at
+          `SELECT id, project_id, content, created_at, updated_at
            FROM notes
+           WHERE project_id = ?
            ORDER BY updated_at DESC, id DESC`,
         )
+        .bind(projectId)
         .all<NoteRow>()
 
   const noteRows = notes.results ?? []
@@ -87,10 +98,16 @@ export async function listNotes(db: D1Database, tag?: string): Promise<NoteWithT
   }))
 }
 
-export async function getNote(db: D1Database, id: number): Promise<NoteWithTags | null> {
+export async function getNote(
+  db: D1Database,
+  projectId: number,
+  id: number,
+): Promise<NoteWithTags | null> {
   const note = await db
-    .prepare('SELECT id, content, created_at, updated_at FROM notes WHERE id = ?')
-    .bind(id)
+    .prepare(
+      'SELECT id, project_id, content, created_at, updated_at FROM notes WHERE id = ? AND project_id = ?',
+    )
+    .bind(id, projectId)
     .first<NoteRow>()
   if (!note) return null
   const tags = await db
@@ -106,13 +123,24 @@ export async function getNote(db: D1Database, id: number): Promise<NoteWithTags 
   return { ...note, tags: (tags.results ?? []).map((t) => t.name) }
 }
 
-export async function setNoteTags(db: D1Database, noteId: number, rawTags: unknown) {
+export async function setNoteTags(
+  db: D1Database,
+  projectId: number,
+  noteId: number,
+  rawTags: unknown,
+) {
   const names = parseTagNames(rawTags)
   await db.prepare('DELETE FROM note_tags WHERE note_id = ?').bind(noteId).run()
 
   for (const name of names) {
-    await db.prepare('INSERT OR IGNORE INTO tags (name) VALUES (?)').bind(name).run()
-    const tag = await db.prepare('SELECT id FROM tags WHERE name = ?').bind(name).first<{ id: number }>()
+    await db
+      .prepare('INSERT OR IGNORE INTO tags (project_id, name) VALUES (?, ?)')
+      .bind(projectId, name)
+      .run()
+    const tag = await db
+      .prepare('SELECT id FROM tags WHERE project_id = ? AND name = ?')
+      .bind(projectId, name)
+      .first<{ id: number }>()
     if (tag) {
       await db
         .prepare('INSERT OR IGNORE INTO note_tags (note_id, tag_id) VALUES (?, ?)')
@@ -121,12 +149,13 @@ export async function setNoteTags(db: D1Database, noteId: number, rawTags: unkno
     }
   }
 
-  // 清理已无便签引用的标签
   await db
     .prepare(
       `DELETE FROM tags
-       WHERE id NOT IN (SELECT DISTINCT tag_id FROM note_tags)`,
+       WHERE project_id = ?
+         AND id NOT IN (SELECT DISTINCT tag_id FROM note_tags)`,
     )
+    .bind(projectId)
     .run()
 }
 
