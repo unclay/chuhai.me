@@ -10,6 +10,19 @@ CREATE TABLE IF NOT EXISTS projects (
   deleted_at TEXT
 );
 
+CREATE TABLE IF NOT EXISTS global_tokens (
+  id TEXT PRIMARY KEY,
+  name TEXT NOT NULL,
+  token_prefix TEXT NOT NULL,
+  token_hash TEXT NOT NULL UNIQUE,
+  token_cipher TEXT,
+  status TEXT NOT NULL DEFAULT 'active',
+  expires_at TEXT,
+  last_used_at TEXT,
+  created_at TEXT NOT NULL,
+  revoked_at TEXT
+);
+
 CREATE TABLE IF NOT EXISTS project_tokens (
   id TEXT PRIMARY KEY,
   project_id TEXT NOT NULL,
@@ -78,6 +91,7 @@ CREATE TABLE IF NOT EXISTS operation_logs (
   error_code TEXT
 );
 
+CREATE INDEX IF NOT EXISTS idx_global_tokens_hash ON global_tokens(token_hash);
 CREATE INDEX IF NOT EXISTS idx_tokens_project ON project_tokens(project_id, status);
 CREATE INDEX IF NOT EXISTS idx_tokens_hash ON project_tokens(token_hash);
 CREATE INDEX IF NOT EXISTS idx_tables_project ON data_tables(project_id, slug);

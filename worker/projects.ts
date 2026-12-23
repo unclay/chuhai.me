@@ -34,6 +34,17 @@ export async function getProject(db: D1Database, id: string) {
   return row
 }
 
+export async function getProjectByKey(db: D1Database, key: string) {
+  const value = key.trim()
+  if (!value) throw new AppError('VALIDATION_ERROR', 'project is required')
+  const row = await db
+    .prepare(`${PROJECT_SELECT} WHERE deleted_at IS NULL AND (id = ? OR slug = ?)`)
+    .bind(value, value)
+    .first<ProjectRow>()
+  if (!row) throw new AppError('PROJECT_NOT_FOUND', 'Project not found', 404)
+  return row
+}
+
 export async function createProject(
   db: D1Database,
   input: { name?: string; slug?: string; description?: string },

@@ -15,6 +15,11 @@ export function generateProjectToken(): string {
   return `ch_${toHex(bytes.buffer as ArrayBuffer)}`
 }
 
+export function generateGlobalToken(): string {
+  const bytes = crypto.getRandomValues(new Uint8Array(32))
+  return `chg_${toHex(bytes.buffer as ArrayBuffer)}`
+}
+
 export function tokenPrefix(token: string): string {
   return token.slice(0, 16)
 }

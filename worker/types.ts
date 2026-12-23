@@ -31,6 +31,19 @@ export type TokenRow = {
   revoked_at: string | null
 }
 
+export type GlobalTokenRow = {
+  id: string
+  name: string
+  token_prefix: string
+  token_hash: string
+  token_cipher?: string | null
+  status: string
+  expires_at: string | null
+  last_used_at: string | null
+  created_at: string
+  revoked_at: string | null
+}
+
 export type TableRow = {
   id: string
   project_id: string
@@ -66,5 +79,9 @@ export type AuthContext = {
   project: ProjectRow
   token: TokenRow
 }
+
+export type McpAuthContext =
+  | { kind: 'project'; project: ProjectRow; token: TokenRow }
+  | { kind: 'global'; token: GlobalTokenRow }
 
 export type LogSource = 'admin' | 'rest' | 'mcp'

@@ -579,12 +579,17 @@ https://chuhai.cyou/mcp
 
 MCP 与 REST API 共用核心服务，不单独绕过数据权限。
 
-同一 Token 可通过 `catalog` 选择工具目录：
+Token 分为两类：
 
--   `/mcp?token=...` 或 `catalog=engine`：底层引擎工具，负责建表、改表和通用记录读写。
--   `/mcp?token=...&catalog=tables`：按当前项目已创建的数据表动态生成专用工具。
+-   全局 Token：`chg_...`。一个 MCP 地址即可管理全部项目。操作某个项目的表时必须传 `project`，值为项目 slug 或 id。全局 Token 还可生成、列出、撤销项目用表 Token。
+-   项目用表 Token：`ch_...`。只绑定一个项目，给网站或单独 MCP 使用。
 
-`catalog` 只切换工具目录，不改变 Token 权限。每个项目最多 12 张数据表，数据表目录最多为 12 张表生成专用工具。
+项目用表 Token 可通过 `catalog` 选择工具目录：
+
+-   `/mcp?token=ch_...` 或 `catalog=engine`：底层引擎工具，负责建表、改表和通用记录读写。
+-   `/mcp?token=ch_...&catalog=tables`：按当前项目已创建的数据表动态生成专用工具。
+
+`catalog` 只切换工具目录，不改变 Token 权限。每个项目最多 12 张数据表，数据表目录最多为 12 张表生成专用工具。全局 Token 不要写入公开网站。
 
 ### 7.2 MCP 认证
 

@@ -1,6 +1,6 @@
 import { hmacHex, nowIso, randomId, timingSafeEqual } from './crypto'
 import { AppError } from './errors'
-import type { AuthContext, Env, ProjectRow, TokenRow } from './types'
+import type { AuthContext, Env, GlobalTokenRow, McpAuthContext, ProjectRow, TokenRow } from './types'
 
 export const SESSION_COOKIE = 'chuhai_admin'
 export const CSRF_COOKIE = 'chuhai_csrf'
@@ -27,6 +27,10 @@ export function tokenHashSecret(env: Env): string {
 
 export async function hashProjectToken(env: Env, token: string): Promise<string> {
   return hmacHex(tokenHashSecret(env), `project-token:${token}`)
+}
+
+export async function hashGlobalToken(env: Env, token: string): Promise<string> {
+  return hmacHex(tokenHashSecret(env), `global-token:${token}`)
 }
 
 export async function hashSessionToken(env: Env, token: string): Promise<string> {
@@ -180,4 +184,45 @@ export async function authenticateProjectToken(
     .run()
 
   return { project, token }
+}
+
+export async function authenticateGlobalToken(
+  db: D1Database,
+  env: Env,
+  rawToken: string | undefined,
+): Promise<GlobalTokenRow> {
+  if (!rawToken) throw new AppError('AUTHENTICATION_FAILED', 'Missing global token', 401)
+  if (!rawToken.startsWith('chg_')) {
+    throw new AppError('AUTHENTICATION_FAILED', 'Invalid global token', 401)
+  }
+
+  const token = await db
+    .prepare(
+      `SELECT id, name, token_prefix, token_hash, token_cipher, status, expires_at, last_used_at, created_at, revoked_at
+       FROM global_tokens WHERE token_hash = ?`,
+    )
+    .bind(await hashGlobalToken(env, rawToken))
+    .first<GlobalTokenRow>()
+
+  if (!token || token.status !== 'active' || token.revoked_at) {
+    throw new AppError('AUTHENTICATION_FAILED', 'Invalid global token', 401)
+  }
+  if (token.expires_at && token.expires_at <= nowIso()) {
+    throw new AppError('AUTHENTICATION_FAILED', 'Global token expired', 401)
+  }
+
+  await db.prepare('UPDATE global_tokens SET last_used_at = ? WHERE id = ?').bind(nowIso(), token.id).run()
+  return token
+}
+
+export async function authenticateMcpToken(
+  db: D1Database,
+  env: Env,
+  rawToken: string | undefined,
+): Promise<McpAuthContext> {
+  if (rawToken?.startsWith('chg_')) {
+    return { kind: 'global', token: await authenticateGlobalToken(db, env, rawToken) }
+  }
+  const auth = await authenticateProjectToken(db, env, rawToken)
+  return { kind: 'project', project: auth.project, token: auth.token }
 }

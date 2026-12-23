@@ -19,6 +19,7 @@ import {
 import { fail, ok, clientIp } from './http'
 import { listLogs } from './logs'
 import { createProject, deleteProject, getProject, listProjects, publicProject, updateProject } from './projects'
+import { createGlobalToken, deleteGlobalToken, listGlobalTokens, revokeGlobalToken } from './globalTokens'
 import { createProjectToken, deleteProjectToken, listProjectTokens, revokeProjectToken } from './projectTokens'
 import { listTables } from './tables'
 import type { Env } from './types'
@@ -107,6 +108,39 @@ admin.use('*', async (c, next) => {
     const session = await requireAdmin(c)
     requireCsrf(c, session.csrf_token)
     await next()
+  } catch (err) {
+    return fail(c, err)
+  }
+})
+
+admin.get('/global-tokens', async (c) => {
+  try {
+    return ok(c, { tokens: await listGlobalTokens(c.env.DB!, c.env) })
+  } catch (err) {
+    return fail(c, err)
+  }
+})
+
+admin.post('/global-tokens', async (c) => {
+  try {
+    const body = await c.req.json<{ name?: string; expires_at?: string | null }>().catch(() => ({}))
+    return ok(c, { token: await createGlobalToken(c.env.DB!, c.env, body) }, 201)
+  } catch (err) {
+    return fail(c, err)
+  }
+})
+
+admin.post('/global-tokens/:tokenId/revoke', async (c) => {
+  try {
+    return ok(c, await revokeGlobalToken(c.env.DB!, c.req.param('tokenId')))
+  } catch (err) {
+    return fail(c, err)
+  }
+})
+
+admin.delete('/global-tokens/:tokenId', async (c) => {
+  try {
+    return ok(c, await deleteGlobalToken(c.env.DB!, c.req.param('tokenId')))
   } catch (err) {
     return fail(c, err)
   }

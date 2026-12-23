@@ -24,6 +24,28 @@ export const ADMIN_PAGE = `<!doctype html>
     <p><button id="logoutBtn" type="button">退出登录</button></p>
     <hr>
 
+    <h2>全局 Token</h2>
+    <p>管理员用一个全局 MCP 管理所有项目。管某个项目的表时要带项目 key（slug）。不要把全局 Token 写进网站。</p>
+    <form id="globalTokenForm">
+      <p>Token 名称 <input id="globalTokenName" value="admin"></p>
+      <p><button type="submit">创建全局 Token</button></p>
+    </form>
+    <p id="newGlobalMcp"></p>
+    <table border="1" cellpadding="6" cellspacing="0">
+      <thead>
+        <tr>
+          <th>名称</th>
+          <th>前缀</th>
+          <th>状态</th>
+          <th>最近使用</th>
+          <th>MCP 地址</th>
+          <th>操作</th>
+        </tr>
+      </thead>
+      <tbody id="globalTokenRows"></tbody>
+    </table>
+    <hr>
+
     <h2>新建项目</h2>
     <form id="projectForm">
       <p>名称 <input id="projectName" required></p>
@@ -54,10 +76,11 @@ export const ADMIN_PAGE = `<!doctype html>
         <button id="deleteProjectBtn" type="button">删除项目</button>
       </p>
 
-      <h3>Token</h3>
+      <h3>用表 Token</h3>
+      <p>给网站或单独 MCP 使用。这个 Token 只能访问当前项目，适合读写该项目的数据表。</p>
       <form id="tokenForm">
         <p>Token 名称 <input id="tokenName" value="default"></p>
-        <p><button type="submit">创建 Token</button></p>
+        <p><button type="submit">创建用表 Token</button></p>
       </form>
       <p id="newToken"></p>
       <p id="newMcp"></p>
@@ -76,7 +99,7 @@ export const ADMIN_PAGE = `<!doctype html>
       </table>
 
       <h3>数据表</h3>
-      <p>每个项目最多 12 张表。引擎 MCP 用来建表改表；数据表 MCP 会按已建表生成专用工具。</p>
+      <p>每个项目最多 12 张表。建表改表用全局 MCP，并传入项目 key。用表 Token 可复制数据表 MCP。</p>
       <table border="1" cellpadding="6" cellspacing="0">
         <thead>
           <tr>
@@ -118,6 +141,19 @@ export const ADMIN_PAGE = `<!doctype html>
     function mcpUrl(token, catalog) {
       const url = location.origin + '/mcp?token=' + encodeURIComponent(token);
       return catalog === 'tables' ? url + '&catalog=tables' : url;
+    }
+
+    function globalMcpCell(token) {
+      const wrap = document.createElement('div');
+      const line = document.createElement('p');
+      line.textContent = mcpUrl(token) + ' ';
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.textContent = '复制全局 MCP';
+      btn.onclick = () => copyText(mcpUrl(token), '全局 MCP 地址');
+      line.appendChild(btn);
+      wrap.appendChild(line);
+      return wrap;
     }
 
     async function copyText(text, label) {
@@ -182,7 +218,59 @@ export const ADMIN_PAGE = `<!doctype html>
       const data = await api('/admin/session');
       if (data.csrf_token) csrf = data.csrf_token;
       setAuthed(!!data.authenticated);
-      if (data.authenticated) await loadProjects();
+      if (data.authenticated) {
+        await loadGlobalTokens();
+        await loadProjects();
+      }
+    }
+
+    async function loadGlobalTokens() {
+      const data = await api('/admin/global-tokens');
+      const rows = document.getElementById('globalTokenRows');
+      rows.innerHTML = '';
+      data.tokens.forEach((token) => {
+        const tr = document.createElement('tr');
+        tr.innerHTML = '<td></td><td></td><td></td><td></td><td></td><td></td>';
+        tr.children[0].textContent = token.name;
+        tr.children[1].textContent = token.token_prefix;
+        tr.children[2].textContent = token.status;
+        tr.children[3].textContent = token.last_used_at || '-';
+        if (token.status === 'active' && token.token) {
+          tr.children[4].appendChild(globalMcpCell(token.token));
+        } else if (token.status === 'active') {
+          tr.children[4].textContent = '无法还原完整地址，请重新创建';
+        } else {
+          tr.children[4].textContent = '-';
+        }
+        if (token.status === 'active') {
+          const btn = document.createElement('button');
+          btn.type = 'button';
+          btn.textContent = '撤销';
+          btn.onclick = async () => {
+            if (!confirm('撤销后该全局 Token 立即失效，确认？')) return;
+            await api('/admin/global-tokens/' + token.id + '/revoke', { method: 'POST', body: '{}' });
+            show('全局 Token 已撤销');
+            await loadGlobalTokens();
+          };
+          tr.children[5].appendChild(btn);
+        } else if (token.status === 'revoked') {
+          const btn = document.createElement('button');
+          btn.type = 'button';
+          btn.textContent = '删除';
+          btn.onclick = async () => {
+            if (!confirm('删除后这条 Token 记录会从列表中移除，确认？')) return;
+            try {
+              await api('/admin/global-tokens/' + token.id, { method: 'DELETE' });
+              show('全局 Token 已删除');
+              await loadGlobalTokens();
+            } catch (err) {
+              show(err.message);
+            }
+          };
+          tr.children[5].appendChild(btn);
+        }
+        rows.appendChild(tr);
+      });
     }
 
     async function loadProjects() {
@@ -299,6 +387,7 @@ export const ADMIN_PAGE = `<!doctype html>
         csrf = data.csrf_token;
         document.getElementById('password').value = '';
         setAuthed(true);
+        await loadGlobalTokens();
         await loadProjects();
         show('登录成功');
       } catch (err) {
@@ -311,6 +400,23 @@ export const ADMIN_PAGE = `<!doctype html>
       csrf = '';
       setAuthed(false);
       show('已退出');
+    };
+
+    document.getElementById('globalTokenForm').onsubmit = async (e) => {
+      e.preventDefault();
+      try {
+        const data = await api('/admin/global-tokens', {
+          method: 'POST',
+          body: JSON.stringify({ name: document.getElementById('globalTokenName').value }),
+        });
+        const box = document.getElementById('newGlobalMcp');
+        box.innerHTML = '';
+        box.appendChild(globalMcpCell(data.token.token));
+        await loadGlobalTokens();
+        show('全局 Token 已创建');
+      } catch (err) {
+        show(err.message);
+      }
     };
 
     document.getElementById('projectForm').onsubmit = async (e) => {

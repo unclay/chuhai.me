@@ -1,5 +1,5 @@
 import { buildEngineApiDocs, buildTableApiDocs } from './apiDocs'
-import { authenticateProjectToken, extractBearer } from './auth'
+import { authenticateMcpToken, extractBearer } from './auth'
 import { mcpIcons } from './icon'
 import { AppError, isAppError } from './errors'
 import { writeLog } from './logs'
@@ -10,7 +10,13 @@ import {
   selectCatalogTables,
   type McpCatalog,
 } from './mcpCatalog'
-import { publicProject } from './projects'
+import { createProject, deleteProject, getProjectByKey, listProjects, publicProject, updateProject } from './projects'
+import {
+  createProjectToken,
+  deleteProjectToken,
+  listProjectTokens,
+  revokeProjectToken,
+} from './projectTokens'
 import {
   batchCreateRecords,
   batchDeleteRecords,
@@ -24,7 +30,7 @@ import {
   updateRecord,
 } from './records'
 import { createTable, deleteTable, getTableRow, listTables, publicTable, updateTable } from './tables'
-import type { AuthContext, Env } from './types'
+import type { Env, McpAuthContext, ProjectRow } from './types'
 
 const SUPPORTED_VERSIONS = ['2024-11-05', '2025-03-26', '2025-06-18', '2025-11-25']
 const LATEST_VERSION = '2025-06-18'
@@ -43,6 +49,95 @@ type JsonRpcRequest = {
   method?: string
   params?: Record<string, unknown>
 }
+
+const GLOBAL_ADMIN_TOOLS = [
+  {
+    name: 'list_projects',
+    description: 'List all projects. Global token only.',
+    inputSchema: { type: 'object', properties: {}, additionalProperties: false },
+  },
+  {
+    name: 'create_project',
+    description: 'Create a project. Global token only.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        name: { type: 'string' },
+        slug: { type: 'string' },
+        description: { type: 'string' },
+      },
+      required: ['name', 'slug'],
+    },
+  },
+  {
+    name: 'update_project',
+    description: 'Update a project name, description, or status. Requires project key.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        project: { type: 'string', description: 'Project slug or id' },
+        name: { type: 'string' },
+        description: { type: 'string' },
+        status: { type: 'string', description: 'active or disabled' },
+      },
+      required: ['project'],
+    },
+  },
+  {
+    name: 'delete_project',
+    description: 'Soft-delete a project and revoke its table-use tokens. Requires project key.',
+    inputSchema: {
+      type: 'object',
+      properties: { project: { type: 'string', description: 'Project slug or id' } },
+      required: ['project'],
+    },
+  },
+  {
+    name: 'list_project_tokens',
+    description: 'List table-use tokens for a project. Requires project key.',
+    inputSchema: {
+      type: 'object',
+      properties: { project: { type: 'string', description: 'Project slug or id' } },
+      required: ['project'],
+    },
+  },
+  {
+    name: 'create_project_token',
+    description: 'Create a table-use token for a project. Requires project key. The plaintext token is returned once in this result and can also be copied later from the admin page.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        project: { type: 'string', description: 'Project slug or id' },
+        name: { type: 'string' },
+      },
+      required: ['project'],
+    },
+  },
+  {
+    name: 'revoke_project_token',
+    description: 'Revoke a table-use token. Requires project key and token_id.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        project: { type: 'string', description: 'Project slug or id' },
+        token_id: { type: 'string' },
+      },
+      required: ['project', 'token_id'],
+    },
+  },
+  {
+    name: 'delete_project_token',
+    description: 'Delete a revoked table-use token. Requires project key and token_id.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        project: { type: 'string', description: 'Project slug or id' },
+        token_id: { type: 'string' },
+      },
+      required: ['project', 'token_id'],
+    },
+  },
+]
 
 const ENGINE_TOOLS = [
   {
@@ -218,6 +313,40 @@ const RECORD_FALLBACK_TOOLS = ENGINE_TOOLS.filter((tool) =>
 )
 
 const RECORD_FALLBACK_NAMES = new Set(RECORD_FALLBACK_TOOLS.map((tool) => tool.name))
+const GLOBAL_ADMIN_NAMES = new Set(GLOBAL_ADMIN_TOOLS.map((tool) => tool.name))
+
+function withProjectArg(tool: (typeof ENGINE_TOOLS)[number]) {
+  const schema = tool.inputSchema as {
+    type: string
+    properties?: Record<string, unknown>
+    required?: string[]
+    additionalProperties?: boolean
+  }
+  return {
+    ...tool,
+    description: `${tool.description} Requires project slug or id.`,
+    inputSchema: {
+      ...schema,
+      properties: {
+        project: { type: 'string', description: 'Project slug or id' },
+        ...(schema.properties ?? {}),
+      },
+      required: ['project', ...(schema.required ?? [])],
+    },
+  }
+}
+
+async function resolveMcpProject(
+  db: D1Database,
+  auth: McpAuthContext,
+  args: Record<string, unknown>,
+  catalogProject?: string,
+): Promise<ProjectRow> {
+  if (auth.kind === 'project') return auth.project
+  const key = asString(args.project)?.trim() || catalogProject?.trim()
+  if (!key) throw new AppError('VALIDATION_ERROR', 'project is required')
+  return getProjectByKey(db, key)
+}
 
 function json(body: unknown, status = 200) {
   return new Response(JSON.stringify(body), {
@@ -265,26 +394,35 @@ function extractMcpToken(request: Request): string | undefined {
   return path ? decodeURIComponent(path) : undefined
 }
 
-async function listCatalogTools(db: D1Database, auth: AuthContext, catalog: McpCatalog) {
-  if (catalog === 'engine') return ENGINE_TOOLS
-  const tables = await listTables(db, auth.project.id)
-  return buildTablesCatalogTools(tables, RECORD_FALLBACK_TOOLS).tools
+async function listCatalogTools(
+  db: D1Database,
+  auth: McpAuthContext,
+  catalog: McpCatalog,
+  catalogProject?: string,
+) {
+  if (catalog === 'engine') {
+    return auth.kind === 'global' ? [...GLOBAL_ADMIN_TOOLS, ...ENGINE_TOOLS.map(withProjectArg)] : ENGINE_TOOLS
+  }
+  const project = await resolveMcpProject(db, auth, {}, catalogProject)
+  const tables = await listTables(db, project.id)
+  const tools = buildTablesCatalogTools(tables, RECORD_FALLBACK_TOOLS).tools
+  if (auth.kind !== 'global') return tools
+  return tools.map((tool) => withProjectArg(tool as (typeof ENGINE_TOOLS)[number]))
 }
 
 async function callTableTool(
   db: D1Database,
-  auth: AuthContext,
+  projectId: string,
   name: string,
   args: Record<string, unknown>,
 ) {
   const parsed = parseTableToolName(name)
   if (!parsed) return null
-  const tables = await listTables(db, auth.project.id)
+  const tables = await listTables(db, projectId)
   const { exposed } = selectCatalogTables(tables)
   const table = exposed.find((item) => item.slug === parsed.slug)
   if (!table) return null
 
-  const projectId = auth.project.id
   switch (parsed.action) {
     case 'list': {
       const filterRaw = asObject(args.filter) ?? {}
@@ -317,16 +455,56 @@ async function callTableTool(
 
 async function callTool(
   db: D1Database,
-  auth: AuthContext,
+  env: Env,
+  auth: McpAuthContext,
   catalog: McpCatalog,
   name: string,
   args: Record<string, unknown>,
   origin: string,
+  catalogProject?: string,
 ) {
-  const projectId = auth.project.id
+  if (auth.kind === 'project' && GLOBAL_ADMIN_NAMES.has(name)) {
+    throw new AppError('VALIDATION_ERROR', `Unknown tool: ${name}`)
+  }
+  if (auth.kind === 'global' && GLOBAL_ADMIN_NAMES.has(name)) {
+    switch (name) {
+      case 'list_projects':
+        return { projects: await listProjects(db) }
+      case 'create_project':
+        return { project: await createProject(db, args) }
+      case 'update_project': {
+        const project = await resolveMcpProject(db, auth, args, catalogProject)
+        return { project: await updateProject(db, project.id, args) }
+      }
+      case 'delete_project': {
+        const project = await resolveMcpProject(db, auth, args, catalogProject)
+        await deleteProject(db, project.id)
+        return { ok: true }
+      }
+      case 'list_project_tokens': {
+        const project = await resolveMcpProject(db, auth, args, catalogProject)
+        return { tokens: await listProjectTokens(db, env, project.id) }
+      }
+      case 'create_project_token': {
+        const project = await resolveMcpProject(db, auth, args, catalogProject)
+        return { token: await createProjectToken(db, env, project.id, { name: asString(args.name) }) }
+      }
+      case 'revoke_project_token': {
+        const project = await resolveMcpProject(db, auth, args, catalogProject)
+        return await revokeProjectToken(db, project.id, String(args.token_id ?? ''))
+      }
+      case 'delete_project_token': {
+        const project = await resolveMcpProject(db, auth, args, catalogProject)
+        return await deleteProjectToken(db, project.id, String(args.token_id ?? ''))
+      }
+    }
+  }
+
+  const project = await resolveMcpProject(db, auth, args, catalogProject)
+  const projectId = project.id
   if (catalog === 'tables') {
     if (name === 'list_tables') return { tables: await listTables(db, projectId) }
-    const tableResult = await callTableTool(db, auth, name, args)
+    const tableResult = await callTableTool(db, projectId, name, args)
     if (tableResult !== null) return tableResult
     const tables = await listTables(db, projectId)
     const { overflow } = selectCatalogTables(tables)
@@ -336,7 +514,7 @@ async function callTool(
   }
   switch (name) {
     case 'get_project':
-      return { project: publicProject(auth.project) }
+      return { project: publicProject(project) }
     case 'get_api_docs': {
       const tableKey = asString(args.table)?.trim()
       if (tableKey) {
@@ -409,18 +587,21 @@ async function callTool(
 
 async function handleRpc(
   db: D1Database,
-  auth: AuthContext,
+  env: Env,
+  auth: McpAuthContext,
   catalog: McpCatalog,
   message: JsonRpcRequest,
   requestId: string,
   origin: string,
+  catalogProject?: string,
 ) {
   const id = message.id ?? null
   const method = message.method
   if (!method) return rpcError(id, -32600, 'Invalid Request')
   if (method === 'initialize') {
     const requested = String(message.params?.protocolVersion ?? '')
-    const tables = catalog === 'tables' ? await listTables(db, auth.project.id) : []
+    const tables =
+      catalog === 'tables' ? await listTables(db, (await resolveMcpProject(db, auth, {}, catalogProject)).id) : []
     const { overflow } = selectCatalogTables(tables)
     const overflowHint =
       overflow.length > 0
@@ -430,32 +611,52 @@ async function handleRpc(
       protocolVersion: SUPPORTED_VERSIONS.includes(requested) ? requested : LATEST_VERSION,
       capabilities: { tools: { listChanged: catalog === 'tables' } },
       serverInfo: {
-        name: catalog === 'tables' ? 'chuhai-data-engine-tables' : 'chuhai-data-engine',
-        title: catalog === 'tables' ? 'Chuhai Data Tables' : 'Chuhai Data Engine',
+        name:
+          auth.kind === 'global'
+            ? 'chuhai-data-engine-admin'
+            : catalog === 'tables'
+              ? 'chuhai-data-engine-tables'
+              : 'chuhai-data-engine',
+        title:
+          auth.kind === 'global'
+            ? 'Chuhai Data Engine Admin'
+            : catalog === 'tables'
+              ? 'Chuhai Data Tables'
+              : 'Chuhai Data Engine',
         version: '2.0.0',
         description: 'Multi-project data engine with REST and MCP access.',
         icons: mcpIcons(origin),
         websiteUrl: origin,
       },
       instructions:
-        catalog === 'tables'
-          ? `Chuhai Data Engine table catalog. Tools are generated from tables in the authorized project. Do not pass project_id. Use /mcp without catalog=tables to create or change tables.${overflowHint}`
-          : 'Chuhai Data Engine MCP. Authenticate with the project token. Tools operate only on the authorized project. Do not pass project_id. After creating a table, call get_api_docs with that table to get REST usage for web pages. Use catalog=tables to get tools generated from existing tables.',
+        auth.kind === 'global'
+          ? 'Chuhai Data Engine global MCP. Manage projects, project tables, and table-use tokens. Pass project as the project slug or id for table and record tools. Do not put this global token in a public website.'
+          : catalog === 'tables'
+            ? `Chuhai Data Engine table catalog. Tools are generated from tables in the authorized project. Do not pass project_id. Use /mcp without catalog=tables to create or change tables.${overflowHint}`
+            : 'Chuhai Data Engine MCP. Authenticate with the project table-use token. Tools operate only on the authorized project. Do not pass project_id. After creating a table, call get_api_docs with that table to get REST usage for web pages. Use catalog=tables to get tools generated from existing tables.',
     })
   }
   if (method === 'ping') return rpcResult(id, {})
-  if (method === 'tools/list') return rpcResult(id, { tools: await listCatalogTools(db, auth, catalog) })
+  if (method === 'tools/list') return rpcResult(id, { tools: await listCatalogTools(db, auth, catalog, catalogProject) })
   if (method === 'tools/call') {
     const name = String(message.params?.name ?? '')
     const args = (message.params?.arguments ?? {}) as Record<string, unknown>
+    let projectId = auth.kind === 'project' ? auth.project.id : null
     try {
-      const data = await callTool(db, auth, catalog, name, args, origin)
+      const data = await callTool(db, env, auth, catalog, name, args, origin, catalogProject)
+      if (!projectId && (asString(args.project) || catalogProject)) {
+        try {
+          projectId = (await resolveMcpProject(db, auth, args, catalogProject)).id
+        } catch {
+          projectId = null
+        }
+      }
       await writeLog(db, {
         source: 'mcp',
         action: `mcp.${name}`,
         requestId,
         success: true,
-        projectId: auth.project.id,
+        projectId,
         tokenId: auth.token.id,
       })
       return rpcResult(id, toolText(data))
@@ -467,7 +668,7 @@ async function handleRpc(
         action: `mcp.${name}`,
         requestId,
         success: false,
-        projectId: auth.project.id,
+        projectId,
         tokenId: auth.token.id,
         errorCode: code,
       })
@@ -486,10 +687,11 @@ export async function handleMcp(request: Request, env: Env, requestId: string): 
       transport: 'streamable-http',
       endpoint: '/mcp',
       icon: '/favicon.svg',
-      auth: 'Authorization: Bearer ch_... or /mcp?token=',
+      auth: 'Authorization: Bearer chg_... or ch_... or /mcp?token=',
       catalogs: {
-        engine: '/mcp?token=',
-        tables: '/mcp?token=&catalog=tables',
+        global: '/mcp?token=chg_...',
+        engine: '/mcp?token=ch_...',
+        tables: '/mcp?token=ch_...&catalog=tables',
       },
     })
   }
@@ -505,13 +707,18 @@ export async function handleMcp(request: Request, env: Env, requestId: string): 
     return json({ error: message }, status)
   }
 
-  let auth: AuthContext
+  let auth: McpAuthContext
   try {
-    auth = await authenticateProjectToken(env.DB, env, extractMcpToken(request))
+    auth = await authenticateMcpToken(env.DB, env, extractMcpToken(request))
   } catch (err) {
     const message = isAppError(err) ? err.message : 'Authentication failed'
     const status = isAppError(err) ? err.status : 401
     return json({ error: message }, status)
+  }
+
+  const catalogProject = new URL(request.url).searchParams.get('project')?.trim() || undefined
+  if (auth.kind === 'global' && catalog === 'tables' && !catalogProject) {
+    return json({ error: 'project is required for catalog=tables with a global token' }, 400)
   }
 
   let payload: unknown
@@ -523,7 +730,16 @@ export async function handleMcp(request: Request, env: Env, requestId: string): 
   if (Array.isArray(payload)) return json(rpcError(null, -32600, 'Batch requests are not supported'), 400)
 
   const message = payload as JsonRpcRequest
-  const result = await handleRpc(env.DB, auth, catalog, message, requestId, new URL(request.url).origin)
+  const result = await handleRpc(
+    env.DB,
+    env,
+    auth,
+    catalog,
+    message,
+    requestId,
+    new URL(request.url).origin,
+    catalogProject,
+  )
   if (message.id === undefined || result === null) {
     return new Response(null, { status: 202, headers: CORS_HEADERS })
   }

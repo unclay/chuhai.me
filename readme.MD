@@ -46,7 +46,9 @@ curl -b cookies.txt -X POST http://127.0.0.1:8788/admin/projects \
   -d "{\"name\":\"Content Sync\",\"slug\":\"content-sync\"}"
 ```
 
-创建 Token 后，明文只返回一次。管理页登录后可以随时复制完整 MCP 地址。撤销后的 Token 可以删除。每个项目只保留最近 10000 条操作日志。
+管理页可以创建全局 Token 和项目用表 Token。登录后可以随时复制完整 MCP 地址。撤销后的 Token 可以删除。每个项目只保留最近 10000 条操作日志。
+
+全局 Token 格式为 `chg_...`，用来管理所有项目。项目用表 Token 格式仍为 `ch_...`，只对所属项目有效。
 
 ## REST API
 
@@ -79,15 +81,22 @@ curl -X POST http://127.0.0.1:8788/v1/tables/todos/records \
 }
 ```
 
-也可以使用 `/mcp?token=ch_...`。这是引擎目录，提供建表、改表和通用记录工具。建完表后可调用 `get_api_docs`，传入表 slug，获取网页读写该表的 REST 说明。
-
-如果要按项目里已经建好的表生成专用工具，使用：
+管理员使用一个全局 MCP 即可：
 
 ```text
+/mcp?token=chg_...
+```
+
+全局 MCP 可以管项目、管项目表、生成项目用表 Token。操作某个项目的表时，工具参数里要传 `project`，值为项目 slug 或 id。
+
+项目用表 Token 仍可单独创建，给网站或单独 MCP 使用：
+
+```text
+/mcp?token=ch_...
 /mcp?token=ch_...&catalog=tables
 ```
 
-例如项目里有 `todos` 表时，数据表目录会提供 `todos_list`、`todos_create` 这类工具。每个项目最多 12 张表。管理页创建 Token 后，可分别复制这两个 MCP 地址。
+`catalog=tables` 会按该项目已建表生成专用工具。每个项目最多 12 张表。建完表后可调用 `get_api_docs` 获取网页读写说明。网站不要写入全局 Token。
 
 ## 部署
 
