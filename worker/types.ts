@@ -22,6 +22,7 @@ export type TokenRow = {
   name: string
   token_prefix: string
   token_hash: string
+  token_cipher?: string | null
   status: string
   scopes: string
   expires_at: string | null

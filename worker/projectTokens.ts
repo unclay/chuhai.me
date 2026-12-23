@@ -1,10 +1,10 @@
-import { generateProjectToken, nowIso, randomId, tokenPrefix } from './crypto'
-import { hashProjectToken } from './auth'
+import { decryptSecret, encryptSecret, generateProjectToken, nowIso, randomId, tokenPrefix } from './crypto'
+import { hashProjectToken, tokenHashSecret } from './auth'
 import { AppError } from './errors'
 import { getProject } from './projects'
 import type { Env, TokenRow } from './types'
 
-function publicToken(row: TokenRow) {
+function publicToken(row: TokenRow, token?: string | null) {
   return {
     id: row.id,
     project_id: row.project_id,
@@ -15,19 +15,26 @@ function publicToken(row: TokenRow) {
     last_used_at: row.last_used_at,
     created_at: row.created_at,
     revoked_at: row.revoked_at,
+    ...(token ? { token } : {}),
   }
 }
 
-export async function listProjectTokens(db: D1Database, projectId: string) {
+export async function listProjectTokens(db: D1Database, env: Env, projectId: string) {
   await getProject(db, projectId)
   const rows = await db
     .prepare(
-      `SELECT id, project_id, name, token_prefix, token_hash, status, scopes, expires_at, last_used_at, created_at, revoked_at
+      `SELECT id, project_id, name, token_prefix, token_hash, token_cipher, status, scopes, expires_at, last_used_at, created_at, revoked_at
        FROM project_tokens WHERE project_id = ? ORDER BY created_at DESC`,
     )
     .bind(projectId)
     .all<TokenRow>()
-  return (rows.results ?? []).map(publicToken)
+  const secret = tokenHashSecret(env)
+  const tokens = []
+  for (const row of rows.results ?? []) {
+    const plain = row.status === 'active' ? await decryptSecret(secret, row.token_cipher) : null
+    tokens.push(publicToken(row, plain))
+  }
+  return tokens
 }
 
 export async function createProjectToken(
@@ -44,14 +51,23 @@ export async function createProjectToken(
   await db
     .prepare(
       `INSERT INTO project_tokens
-       (id, project_id, name, token_prefix, token_hash, status, expires_at, created_at)
-       VALUES (?, ?, ?, ?, ?, 'active', ?, ?)`,
+       (id, project_id, name, token_prefix, token_hash, token_cipher, status, expires_at, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, 'active', ?, ?)`,
     )
-    .bind(id, projectId, name, tokenPrefix(token), await hashProjectToken(env, token), input.expires_at ?? null, now)
+    .bind(
+      id,
+      projectId,
+      name,
+      tokenPrefix(token),
+      await hashProjectToken(env, token),
+      await encryptSecret(tokenHashSecret(env), token),
+      input.expires_at ?? null,
+      now,
+    )
     .run()
   const row = await db
     .prepare(
-      `SELECT id, project_id, name, token_prefix, token_hash, status, scopes, expires_at, last_used_at, created_at, revoked_at
+      `SELECT id, project_id, name, token_prefix, token_hash, token_cipher, status, scopes, expires_at, last_used_at, created_at, revoked_at
        FROM project_tokens WHERE id = ?`,
     )
     .bind(id)

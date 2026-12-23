@@ -46,7 +46,7 @@ curl -b cookies.txt -X POST http://127.0.0.1:8788/admin/projects \
   -d "{\"name\":\"Content Sync\",\"slug\":\"content-sync\"}"
 ```
 
-创建 Token 后，明文只返回一次。撤销后的 Token 可以删除。每个项目只保留最近 10000 条操作日志。
+创建 Token 后，明文只返回一次。管理页登录后可以随时复制完整 MCP 地址。撤销后的 Token 可以删除。每个项目只保留最近 10000 条操作日志。
 
 ## REST API
 

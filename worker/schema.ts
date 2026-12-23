@@ -16,6 +16,7 @@ CREATE TABLE IF NOT EXISTS project_tokens (
   name TEXT NOT NULL,
   token_prefix TEXT NOT NULL,
   token_hash TEXT NOT NULL UNIQUE,
+  token_cipher TEXT,
   status TEXT NOT NULL DEFAULT 'active',
   scopes TEXT NOT NULL DEFAULT '["data:read","data:write","tables:read","tables:write"]',
   expires_at TEXT,
@@ -93,6 +94,17 @@ async function tableColumns(db: D1Database, table: string): Promise<Set<string>>
   return new Set((rows.results ?? []).map((row) => row.name))
 }
 
+async function migrateTokenCipher(db: D1Database): Promise<void> {
+  const table = await db
+    .prepare(`SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'project_tokens'`)
+    .first<{ name: string }>()
+  if (!table) return
+  const cols = await tableColumns(db, 'project_tokens')
+  if (!cols.has('token_cipher')) {
+    await db.prepare('ALTER TABLE project_tokens ADD COLUMN token_cipher TEXT').run()
+  }
+}
+
 async function migrateLegacyProjects(db: D1Database): Promise<void> {
   const table = await db
     .prepare(`SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'projects'`)
@@ -124,6 +136,7 @@ export async function ensureSchema(db: D1Database): Promise<void> {
       .filter(Boolean)
       .map((sql) => db.prepare(sql))
     await db.batch(statements)
+    await migrateTokenCipher(db)
   })()
 
   ready.set(db, task)

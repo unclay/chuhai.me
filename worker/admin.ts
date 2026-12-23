@@ -157,7 +157,7 @@ admin.delete('/projects/:id', async (c) => {
 
 admin.get('/projects/:id/tokens', async (c) => {
   try {
-    return ok(c, { tokens: await listProjectTokens(c.env.DB!, c.req.param('id')) })
+    return ok(c, { tokens: await listProjectTokens(c.env.DB!, c.env, c.req.param('id')) })
   } catch (err) {
     return fail(c, err)
   }

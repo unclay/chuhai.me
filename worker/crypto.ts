@@ -38,6 +38,43 @@ export function timingSafeEqual(a: string, b: string): boolean {
   return out === 0
 }
 
+function hexToBytes(hex: string): Uint8Array {
+  const bytes = new Uint8Array(hex.length / 2)
+  for (let i = 0; i < bytes.length; i++) bytes[i] = Number.parseInt(hex.slice(i * 2, i * 2 + 2), 16)
+  return bytes
+}
+
+async function cipherKey(secret: string) {
+  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(`chuhai-token-cipher:${secret}`))
+  return crypto.subtle.importKey('raw', digest, { name: 'AES-GCM' }, false, ['encrypt', 'decrypt'])
+}
+
+export async function encryptSecret(secret: string, plain: string): Promise<string> {
+  const iv = crypto.getRandomValues(new Uint8Array(12))
+  const cipher = await crypto.subtle.encrypt(
+    { name: 'AES-GCM', iv },
+    await cipherKey(secret),
+    new TextEncoder().encode(plain),
+  )
+  return `${toHex(iv.buffer as ArrayBuffer)}.${toHex(cipher)}`
+}
+
+export async function decryptSecret(secret: string, packed: string | null | undefined): Promise<string | null> {
+  if (!packed) return null
+  const [ivHex, dataHex] = packed.split('.')
+  if (!ivHex || !dataHex) return null
+  try {
+    const plain = await crypto.subtle.decrypt(
+      { name: 'AES-GCM', iv: hexToBytes(ivHex) },
+      await cipherKey(secret),
+      hexToBytes(dataHex),
+    )
+    return new TextDecoder().decode(plain)
+  } catch {
+    return null
+  }
+}
+
 export function nowIso(): string {
   return new Date().toISOString()
 }

@@ -226,11 +226,11 @@ export const ADMIN_PAGE = `<!doctype html>
         tr.children[1].textContent = token.token_prefix;
         tr.children[2].textContent = token.status;
         tr.children[3].textContent = token.last_used_at || '-';
-        const plain = plainTokens[token.id];
+        const plain = token.token || plainTokens[token.id];
         if (token.status === 'active' && plain) {
           tr.children[4].appendChild(mcpAddressCell(plain));
         } else if (token.status === 'active') {
-          tr.children[4].textContent = '创建时显示，之后无法再查看完整地址';
+          tr.children[4].textContent = '旧 Token 无法还原完整地址，请重新创建';
         } else {
           tr.children[4].textContent = '-';
         }
