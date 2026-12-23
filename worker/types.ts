@@ -1,68 +1,69 @@
 export type Env = {
   DB?: D1Database
-  ASSETS: Fetcher
   ADMIN_PASSWORD?: string
   ADMIN_SECRET?: string
+  TOKEN_HASH_SECRET?: string
 }
 
 export type ProjectRow = {
-  id: number
+  id: string
   name: string
   slug: string
-  token_hash: string
-  token_prefix: string
-  token_cipher: string
-  is_default: number
-  created_at: string
-}
-
-export type ProjectPublic = {
-  id: number
-  name: string
-  slug: string
-  is_default: boolean
-  token: string | null
-  token_prefix: string
-  created_at: string
-}
-
-export type CategoryRow = {
-  id: number
-  project_id: number
-  name: string
   description: string
-  sort_order: number
-}
-
-export type LinkRow = {
-  id: number
-  project_id: number
-  category_id: number
-  name: string
-  description: string
-  url: string
-  icon: string
-  sort_order: number
-}
-
-export type NoteRow = {
-  id: number
-  project_id: number
-  content: string
+  status: string
   created_at: string
   updated_at: string
+  deleted_at: string | null
 }
 
-export type TagRow = {
-  id: number
-  project_id: number
+export type TokenRow = {
+  id: string
+  project_id: string
   name: string
+  token_prefix: string
+  token_hash: string
+  status: string
+  scopes: string
+  expires_at: string | null
+  last_used_at: string | null
+  created_at: string
+  revoked_at: string | null
 }
 
-export class StoreError extends Error {
-  status: number
-  constructor(message: string, status = 400) {
-    super(message)
-    this.status = status
-  }
+export type TableRow = {
+  id: string
+  project_id: string
+  name: string
+  slug: string
+  description: string
+  schema_json: string
+  settings_json: string
+  created_at: string
+  updated_at: string
+  deleted_at: string | null
 }
+
+export type RecordRow = {
+  id: string
+  project_id: string
+  table_id: string
+  data: string
+  created_at: string
+  updated_at: string
+  deleted_at: string | null
+}
+
+export type FieldRule = {
+  type?: string
+  required?: boolean
+  description?: string
+}
+
+export type TableSchema = Record<string, FieldRule>
+
+export type AuthContext = {
+  project: ProjectRow
+  token: TokenRow
+}
+
+export type LogSource = 'admin' | 'rest' | 'mcp'

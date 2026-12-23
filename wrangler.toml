@@ -4,11 +4,6 @@ compatibility_date = "2025-02-24"
 # Dashboard 里配的普通 Variables 默认会在 wrangler deploy 时被清掉；保留它们
 keep_vars = true
 
-[assets]
-directory = "./dist"
-binding = "ASSETS"
-not_found_handling = "single-page-application"
-
 # 不写 database_id：wrangler@4.45+ 部署时会自动创建并绑定 D1
 [[d1_databases]]
 binding = "DB"

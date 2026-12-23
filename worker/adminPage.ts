@@ -1,0 +1,313 @@
+export const ADMIN_PAGE = `<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>数据引擎管理</title>
+</head>
+<body bgcolor="#ffffff" text="#000000">
+  <h1>数据引擎管理</h1>
+  <p id="msg"></p>
+  <hr>
+
+  <div id="loginBox">
+    <h2>登录</h2>
+    <form id="loginForm">
+      <p>管理密码 <input id="password" type="password" required></p>
+      <p><button type="submit">登录</button></p>
+    </form>
+  </div>
+
+  <div id="appBox" hidden>
+    <p><button id="logoutBtn" type="button">退出登录</button></p>
+    <hr>
+
+    <h2>新建项目</h2>
+    <form id="projectForm">
+      <p>名称 <input id="projectName" required></p>
+      <p>标识 slug <input id="projectSlug" required placeholder="content-sync"></p>
+      <p>说明 <input id="projectDesc"></p>
+      <p><button type="submit">创建项目</button></p>
+    </form>
+    <hr>
+
+    <h2>项目列表</h2>
+    <table border="1" cellpadding="6" cellspacing="0">
+      <thead>
+        <tr>
+          <th>名称</th>
+          <th>slug</th>
+          <th>状态</th>
+          <th>操作</th>
+        </tr>
+      </thead>
+      <tbody id="projectRows"></tbody>
+    </table>
+
+    <div id="detailBox" hidden>
+      <hr>
+      <h2 id="detailTitle">项目详情</h2>
+      <p>
+        <button id="disableBtn" type="button">禁用 / 启用</button>
+        <button id="deleteProjectBtn" type="button">删除项目</button>
+      </p>
+
+      <h3>Token</h3>
+      <form id="tokenForm">
+        <p>Token 名称 <input id="tokenName" value="default"></p>
+        <p><button type="submit">创建 Token</button></p>
+      </form>
+      <p id="newToken"></p>
+      <table border="1" cellpadding="6" cellspacing="0">
+        <thead>
+          <tr>
+            <th>名称</th>
+            <th>前缀</th>
+            <th>状态</th>
+            <th>最近使用</th>
+            <th>操作</th>
+          </tr>
+        </thead>
+        <tbody id="tokenRows"></tbody>
+      </table>
+
+      <h3>数据表</h3>
+      <table border="1" cellpadding="6" cellspacing="0">
+        <thead>
+          <tr>
+            <th>名称</th>
+            <th>slug</th>
+            <th>说明</th>
+          </tr>
+        </thead>
+        <tbody id="tableRows"></tbody>
+      </table>
+
+      <h3>操作日志</h3>
+      <table border="1" cellpadding="6" cellspacing="0">
+        <thead>
+          <tr>
+            <th>时间</th>
+            <th>来源</th>
+            <th>动作</th>
+            <th>结果</th>
+          </tr>
+        </thead>
+        <tbody id="logRows"></tbody>
+      </table>
+    </div>
+  </div>
+
+  <script>
+    let csrf = '';
+    let current = null;
+
+    const msg = document.getElementById('msg');
+    const loginBox = document.getElementById('loginBox');
+    const appBox = document.getElementById('appBox');
+    const detailBox = document.getElementById('detailBox');
+
+    function show(text) { msg.textContent = text || ''; }
+
+    async function api(path, options = {}) {
+      const headers = Object.assign({ 'Content-Type': 'application/json' }, options.headers || {});
+      if (csrf && options.method && options.method !== 'GET') headers['X-CSRF-Token'] = csrf;
+      const res = await fetch(path, Object.assign({ credentials: 'include' }, options, { headers }));
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || data.success === false) {
+        throw new Error((data.error && data.error.message) || ('请求失败 ' + res.status));
+      }
+      return data.data;
+    }
+
+    function setAuthed(ok) {
+      loginBox.hidden = ok;
+      appBox.hidden = !ok;
+      if (!ok) {
+        current = null;
+        detailBox.hidden = true;
+      }
+    }
+
+    async function refreshSession() {
+      const data = await api('/admin/session');
+      if (data.csrf_token) csrf = data.csrf_token;
+      setAuthed(!!data.authenticated);
+      if (data.authenticated) await loadProjects();
+    }
+
+    async function loadProjects() {
+      const data = await api('/admin/projects');
+      const rows = document.getElementById('projectRows');
+      rows.innerHTML = '';
+      data.projects.forEach((project) => {
+        const tr = document.createElement('tr');
+        tr.innerHTML = '<td></td><td></td><td></td><td></td>';
+        tr.children[0].textContent = project.name;
+        tr.children[1].textContent = project.slug;
+        tr.children[2].textContent = project.status;
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.textContent = '管理';
+        btn.onclick = () => openProject(project);
+        tr.children[3].appendChild(btn);
+        rows.appendChild(tr);
+      });
+    }
+
+    async function openProject(project, keepNewToken) {
+      current = project;
+      detailBox.hidden = false;
+      document.getElementById('detailTitle').textContent = project.name + ' / ' + project.slug;
+      if (!keepNewToken) document.getElementById('newToken').textContent = '';
+      const [tokens, tables, logs] = await Promise.all([
+        api('/admin/projects/' + project.id + '/tokens'),
+        api('/admin/projects/' + project.id + '/tables'),
+        api('/admin/projects/' + project.id + '/logs'),
+      ]);
+      const tokenRows = document.getElementById('tokenRows');
+      tokenRows.innerHTML = '';
+      tokens.tokens.forEach((token) => {
+        const tr = document.createElement('tr');
+        tr.innerHTML = '<td></td><td></td><td></td><td></td><td></td>';
+        tr.children[0].textContent = token.name;
+        tr.children[1].textContent = token.token_prefix;
+        tr.children[2].textContent = token.status;
+        tr.children[3].textContent = token.last_used_at || '-';
+        if (token.status === 'active') {
+          const btn = document.createElement('button');
+          btn.type = 'button';
+          btn.textContent = '撤销';
+          btn.onclick = async () => {
+            if (!confirm('撤销后该 Token 立即失效，确认？')) return;
+            await api('/admin/projects/' + project.id + '/tokens/' + token.id + '/revoke', { method: 'POST', body: '{}' });
+            show('Token 已撤销');
+            await openProject(current);
+          };
+          tr.children[4].appendChild(btn);
+        } else if (token.status === 'revoked') {
+          const btn = document.createElement('button');
+          btn.type = 'button';
+          btn.textContent = '删除';
+          btn.onclick = async () => {
+            if (!confirm('删除后这条 Token 记录会从列表中移除，确认？')) return;
+            try {
+              await api('/admin/projects/' + project.id + '/tokens/' + token.id, { method: 'DELETE' });
+              show('Token 已删除');
+              await openProject(current);
+            } catch (err) {
+              show(err.message);
+            }
+          };
+          tr.children[4].appendChild(btn);
+        }
+        tokenRows.appendChild(tr);
+      });
+      const tableRows = document.getElementById('tableRows');
+      tableRows.innerHTML = '';
+      tables.tables.forEach((table) => {
+        const tr = document.createElement('tr');
+        tr.innerHTML = '<td></td><td></td><td></td>';
+        tr.children[0].textContent = table.name;
+        tr.children[1].textContent = table.slug;
+        tr.children[2].textContent = table.description || '';
+        tableRows.appendChild(tr);
+      });
+      const logRows = document.getElementById('logRows');
+      logRows.innerHTML = '';
+      logs.logs.forEach((log) => {
+        const tr = document.createElement('tr');
+        tr.innerHTML = '<td></td><td></td><td></td><td></td>';
+        tr.children[0].textContent = log.created_at;
+        tr.children[1].textContent = log.source;
+        tr.children[2].textContent = log.action;
+        tr.children[3].textContent = log.success ? '成功' : (log.error_code || '失败');
+        logRows.appendChild(tr);
+      });
+    }
+
+    document.getElementById('loginForm').onsubmit = async (e) => {
+      e.preventDefault();
+      show('');
+      try {
+        const data = await api('/admin/login', {
+          method: 'POST',
+          body: JSON.stringify({ password: document.getElementById('password').value }),
+        });
+        csrf = data.csrf_token;
+        document.getElementById('password').value = '';
+        setAuthed(true);
+        await loadProjects();
+        show('登录成功');
+      } catch (err) {
+        show(err.message);
+      }
+    };
+
+    document.getElementById('logoutBtn').onclick = async () => {
+      await api('/admin/logout', { method: 'POST', body: '{}' });
+      csrf = '';
+      setAuthed(false);
+      show('已退出');
+    };
+
+    document.getElementById('projectForm').onsubmit = async (e) => {
+      e.preventDefault();
+      try {
+        await api('/admin/projects', {
+          method: 'POST',
+          body: JSON.stringify({
+            name: document.getElementById('projectName').value,
+            slug: document.getElementById('projectSlug').value,
+            description: document.getElementById('projectDesc').value,
+          }),
+        });
+        e.target.reset();
+        await loadProjects();
+        show('项目已创建');
+      } catch (err) {
+        show(err.message);
+      }
+    };
+
+    document.getElementById('tokenForm').onsubmit = async (e) => {
+      e.preventDefault();
+      if (!current) return;
+      try {
+        const data = await api('/admin/projects/' + current.id + '/tokens', {
+          method: 'POST',
+          body: JSON.stringify({ name: document.getElementById('tokenName').value }),
+        });
+        document.getElementById('newToken').textContent = '请立即保存 Token（只显示一次）：' + data.token.token;
+        await openProject(current, true);
+      } catch (err) {
+        show(err.message);
+      }
+    };
+
+    document.getElementById('disableBtn').onclick = async () => {
+      if (!current) return;
+      const next = current.status === 'active' ? 'disabled' : 'active';
+      current = (await api('/admin/projects/' + current.id, {
+        method: 'PATCH',
+        body: JSON.stringify({ status: next }),
+      })).project;
+      await loadProjects();
+      await openProject(current);
+      show('项目状态已更新');
+    };
+
+    document.getElementById('deleteProjectBtn').onclick = async () => {
+      if (!current || !confirm('删除项目后其 Token 将失效，确认？')) return;
+      await api('/admin/projects/' + current.id, { method: 'DELETE' });
+      detailBox.hidden = true;
+      current = null;
+      await loadProjects();
+      show('项目已删除');
+    };
+
+    refreshSession().catch((err) => show(err.message));
+  </script>
+</body>
+</html>
+`
