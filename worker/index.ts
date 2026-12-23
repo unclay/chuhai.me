@@ -8,6 +8,13 @@ import {
   sessionCookie,
   verifySessionToken,
 } from './auth'
+import {
+  deleteCollection,
+  deleteRecord,
+  getCollection,
+  listCollections,
+  listRecords,
+} from './collections'
 import { handleMcp } from './mcp'
 import { ensureSchema } from './schema'
 import {
@@ -360,6 +367,59 @@ api.delete('/admin/notes/:id', async (c) => {
   if (denied) return denied
   try {
     await deleteNote(c.env.DB!, await defaultProjectId(c.env.DB!), Number(c.req.param('id')))
+    return c.json({ ok: true })
+  } catch (err) {
+    const { error, status } = fail(err)
+    return c.json({ error }, status as 400)
+  }
+})
+
+api.get('/admin/collections', async (c) => {
+  const denied = await requireAuth(c)
+  if (denied) return denied
+  const collections = await listCollections(c.env.DB!, await defaultProjectId(c.env.DB!))
+  return c.json({ collections })
+})
+
+api.get('/admin/collections/:name', async (c) => {
+  const denied = await requireAuth(c)
+  if (denied) return denied
+  try {
+    const projectId = await defaultProjectId(c.env.DB!)
+    const name = c.req.param('name')
+    const [collection, records] = await Promise.all([
+      getCollection(c.env.DB!, projectId, name),
+      listRecords(c.env.DB!, projectId, name),
+    ])
+    return c.json({ collection, records })
+  } catch (err) {
+    const { error, status } = fail(err)
+    return c.json({ error }, status as 400)
+  }
+})
+
+api.delete('/admin/collections/:name', async (c) => {
+  const denied = await requireAuth(c)
+  if (denied) return denied
+  try {
+    await deleteCollection(c.env.DB!, await defaultProjectId(c.env.DB!), c.req.param('name'))
+    return c.json({ ok: true })
+  } catch (err) {
+    const { error, status } = fail(err)
+    return c.json({ error }, status as 400)
+  }
+})
+
+api.delete('/admin/collections/:name/records/:id', async (c) => {
+  const denied = await requireAuth(c)
+  if (denied) return denied
+  try {
+    await deleteRecord(
+      c.env.DB!,
+      await defaultProjectId(c.env.DB!),
+      c.req.param('name'),
+      Number(c.req.param('id')),
+    )
     return c.json({ ok: true })
   } catch (err) {
     const { error, status } = fail(err)

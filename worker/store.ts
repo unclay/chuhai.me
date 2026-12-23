@@ -146,6 +146,8 @@ export async function deleteProject(db: D1Database, id: number): Promise<void> {
   await db.prepare('DELETE FROM tags WHERE project_id = ?').bind(id).run()
   await db.prepare('DELETE FROM links WHERE project_id = ?').bind(id).run()
   await db.prepare('DELETE FROM categories WHERE project_id = ?').bind(id).run()
+  await db.prepare('DELETE FROM records WHERE project_id = ?').bind(id).run()
+  await db.prepare('DELETE FROM collections WHERE project_id = ?').bind(id).run()
   await db.prepare('DELETE FROM projects WHERE id = ?').bind(id).run()
 }
 

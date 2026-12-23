@@ -1,5 +1,17 @@
 import { Hono } from 'hono'
 import {
+  createCollection,
+  createRecord,
+  deleteCollection,
+  deleteRecord,
+  getCollection,
+  getRecord,
+  listCollections,
+  listRecords,
+  updateCollection,
+  updateRecord,
+} from './collections'
+import {
   createCategory,
   createLink,
   createNote,
@@ -190,6 +202,138 @@ v1.put('/notes/:id', async (c) => {
 v1.delete('/notes/:id', async (c) => {
   try {
     await deleteNote(c.env.DB!, c.get('project').id, Number(c.req.param('id')))
+    return c.json({ ok: true })
+  } catch (err) {
+    const { error, status } = fail(err)
+    return c.json({ error }, status as 400)
+  }
+})
+
+v1.get('/collections', async (c) => {
+  const collections = await listCollections(c.env.DB!, c.get('project').id)
+  return c.json({ collections })
+})
+
+v1.post('/collections', async (c) => {
+  try {
+    const body = await c.req.json<{ name?: string; title?: string; schema?: unknown; fields?: unknown }>()
+    const collection = await createCollection(c.env.DB!, c.get('project').id, body)
+    return c.json({ collection }, 201)
+  } catch (err) {
+    const { error, status } = fail(err)
+    return c.json({ error }, status as 400)
+  }
+})
+
+v1.get('/collections/:name', async (c) => {
+  try {
+    const collection = await getCollection(c.env.DB!, c.get('project').id, c.req.param('name'))
+    return c.json({ collection })
+  } catch (err) {
+    const { error, status } = fail(err)
+    return c.json({ error }, status as 400)
+  }
+})
+
+v1.put('/collections/:name', async (c) => {
+  try {
+    const body = await c.req.json<{ title?: string; schema?: unknown; fields?: unknown }>()
+    const collection = await updateCollection(c.env.DB!, c.get('project').id, c.req.param('name'), body)
+    return c.json({ collection })
+  } catch (err) {
+    const { error, status } = fail(err)
+    return c.json({ error }, status as 400)
+  }
+})
+
+v1.delete('/collections/:name', async (c) => {
+  try {
+    await deleteCollection(c.env.DB!, c.get('project').id, c.req.param('name'))
+    return c.json({ ok: true })
+  } catch (err) {
+    const { error, status } = fail(err)
+    return c.json({ error }, status as 400)
+  }
+})
+
+v1.get('/collections/:name/records', async (c) => {
+  try {
+    const filterRaw = c.req.query('filter')
+    let filter: unknown
+    if (filterRaw) {
+      try {
+        filter = JSON.parse(filterRaw)
+      } catch {
+        return c.json({ error: 'filter 必须是 JSON 对象' }, 400)
+      }
+    }
+    const records = await listRecords(c.env.DB!, c.get('project').id, c.req.param('name'), {
+      filter,
+      q: c.req.query('q')?.trim() || undefined,
+    })
+    return c.json({ records })
+  } catch (err) {
+    const { error, status } = fail(err)
+    return c.json({ error }, status as 400)
+  }
+})
+
+v1.post('/collections/:name/records', async (c) => {
+  try {
+    const body = await c.req.json<{ data?: unknown }>()
+    const record = await createRecord(
+      c.env.DB!,
+      c.get('project').id,
+      c.req.param('name'),
+      body.data ?? body,
+    )
+    return c.json({ record }, 201)
+  } catch (err) {
+    const { error, status } = fail(err)
+    return c.json({ error }, status as 400)
+  }
+})
+
+v1.get('/collections/:name/records/:id', async (c) => {
+  try {
+    const record = await getRecord(
+      c.env.DB!,
+      c.get('project').id,
+      c.req.param('name'),
+      Number(c.req.param('id')),
+    )
+    return c.json({ record })
+  } catch (err) {
+    const { error, status } = fail(err)
+    return c.json({ error }, status as 400)
+  }
+})
+
+v1.put('/collections/:name/records/:id', async (c) => {
+  try {
+    const body = await c.req.json<{ data?: unknown }>()
+    const record = await updateRecord(
+      c.env.DB!,
+      c.get('project').id,
+      c.req.param('name'),
+      Number(c.req.param('id')),
+      body.data ?? body,
+    )
+    return c.json({ record })
+  } catch (err) {
+    const { error, status } = fail(err)
+    return c.json({ error }, status as 400)
+  }
+})
+
+v1.delete('/collections/:name/records/:id', async (c) => {
+  try {
+    await deleteRecord(
+      c.env.DB!,
+      c.get('project').id,
+      c.req.param('name'),
+      Number(c.req.param('id')),
+    )
     return c.json({ ok: true })
   } catch (err) {
     const { error, status } = fail(err)

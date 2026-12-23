@@ -3,7 +3,15 @@ import { Link } from 'react-router-dom'
 import { SetupBanner } from '../components/SetupBanner'
 import { api } from '../lib/api'
 import { ICON_OPTIONS, resolveIcon } from '../lib/icons'
-import type { Category, LinkItem, NoteItem, ProjectItem, TagCount } from '../types'
+import type {
+  Category,
+  CollectionItem,
+  CollectionRecord,
+  LinkItem,
+  NoteItem,
+  ProjectItem,
+  TagCount,
+} from '../types'
 
 type CatForm = {
   id?: number
@@ -76,7 +84,10 @@ export function Admin() {
   const [linkForm, setLinkForm] = useState<LinkForm>(emptyLink())
   const [noteForm, setNoteForm] = useState<NoteForm>(emptyNote())
   const [message, setMessage] = useState('')
-  const [tab, setTab] = useState<'notes' | 'links' | 'categories' | 'projects'>('notes')
+  const [tab, setTab] = useState<'notes' | 'links' | 'categories' | 'collections' | 'projects'>('notes')
+  const [collections, setCollections] = useState<CollectionItem[]>([])
+  const [activeCollection, setActiveCollection] = useState<string>('')
+  const [collectionRecords, setCollectionRecords] = useState<CollectionRecord[]>([])
   const [projects, setProjects] = useState<ProjectItem[]>([])
   const [mcpPath, setMcpPath] = useState('/mcp')
   const [apiPath, setApiPath] = useState('/api/v1')
@@ -86,17 +97,30 @@ export function Admin() {
 
   async function refreshData() {
     const tag = noteTagFilter === 'all' ? undefined : noteTagFilter
-    const [cats, linkData, noteData, projectData] = await Promise.all([
+    const [cats, linkData, noteData, projectData, collectionData] = await Promise.all([
       api.listCategories(),
       api.listLinks(),
       api.listNotes(tag),
       api.listProjects(),
+      api.listCollections(),
     ])
     setCategories(cats.categories)
     setLinks(linkData.links)
     setNotes(noteData.notes)
     setNoteTags(noteData.tags)
     setProjects(projectData.projects)
+    setCollections(collectionData.collections)
+    const nextCollection =
+      activeCollection && collectionData.collections.some((item) => item.name === activeCollection)
+        ? activeCollection
+        : collectionData.collections[0]?.name ?? ''
+    setActiveCollection(nextCollection)
+    if (nextCollection) {
+      const detail = await api.getCollection(nextCollection)
+      setCollectionRecords(detail.records)
+    } else {
+      setCollectionRecords([])
+    }
     setMcpPath(projectData.mcp_path)
     setApiPath(projectData.api_path)
     if (!linkForm.category_id && cats.categories[0]) {
@@ -155,6 +179,39 @@ export function Admin() {
     setNotes([])
     setNoteTags([])
     setProjects([])
+    setCollections([])
+    setActiveCollection('')
+    setCollectionRecords([])
+  }
+
+  async function openCollection(name: string) {
+    setActiveCollection(name)
+    const detail = await api.getCollection(name)
+    setCollectionRecords(detail.records)
+  }
+
+  async function removeCollection(name: string) {
+    if (!confirm(`删除集合 ${name} 会同时删除其中全部记录，确认？`)) return
+    setMessage('')
+    try {
+      await api.deleteCollection(name)
+      setMessage('集合已删除')
+      await refreshData()
+    } catch (err) {
+      setMessage(err instanceof Error ? err.message : '删除失败')
+    }
+  }
+
+  async function removeCollectionRecord(id: number) {
+    if (!activeCollection || !confirm('确认删除这条记录？')) return
+    setMessage('')
+    try {
+      await api.deleteCollectionRecord(activeCollection, id)
+      setMessage('记录已删除')
+      await openCollection(activeCollection)
+    } catch (err) {
+      setMessage(err instanceof Error ? err.message : '删除失败')
+    }
   }
 
   async function copyText(value: string, okMessage: string) {
@@ -442,6 +499,13 @@ export function Admin() {
         </button>
         <button
           type="button"
+          className={tab === 'collections' ? 'is-active' : ''}
+          onClick={() => setTab('collections')}
+        >
+          集合
+        </button>
+        <button
+          type="button"
           className={tab === 'projects' ? 'is-active' : ''}
           onClick={() => setTab('projects')}
         >
@@ -559,6 +623,95 @@ export function Admin() {
             ))}
             {notes.length === 0 && <p className="state-msg">暂无便签</p>}
           </div>
+        </div>
+      )}
+
+      {tab === 'collections' && (
+        <div className="admin-panel">
+          <div className="mcp-help">
+            <h2>动态集合</h2>
+            <p>
+              这里显示默认项目里由 MCP 或接口创建的集合，例如待办表。新建和改数据建议直接用 MCP。
+            </p>
+          </div>
+
+          {collections.length === 0 && <p className="state-msg">还没有集合。可以用 MCP 调用 create_collection 创建。</p>}
+
+          {collections.length > 0 && (
+            <div className="collection-layout">
+              <div className="collection-list">
+                {collections.map((item) => (
+                  <button
+                    key={item.id}
+                    type="button"
+                    className={`collection-list__item${activeCollection === item.name ? ' is-active' : ''}`}
+                    onClick={() => openCollection(item.name)}
+                  >
+                    <strong>{item.title}</strong>
+                    <span>{item.name}</span>
+                  </button>
+                ))}
+              </div>
+
+              {activeCollection && (
+                <div className="collection-detail">
+                  <div className="project-card__head">
+                    <div>
+                      <h3>{collections.find((item) => item.name === activeCollection)?.title}</h3>
+                      <p>
+                        字段：
+                        {collections
+                          .find((item) => item.name === activeCollection)
+                          ?.schema.fields.map((field) => field.name)
+                          .join('、') || '-'}
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      className="btn-danger"
+                      onClick={() => removeCollection(activeCollection)}
+                    >
+                      删除集合
+                    </button>
+                  </div>
+
+                  <div className="admin-table-wrap">
+                    <table className="admin-table">
+                      <thead>
+                        <tr>
+                          <th>ID</th>
+                          <th>数据</th>
+                          <th>更新时间</th>
+                          <th />
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {collectionRecords.map((record) => (
+                          <tr key={record.id}>
+                            <td>{record.id}</td>
+                            <td>
+                              <code className="collection-json">{JSON.stringify(record.data)}</code>
+                            </td>
+                            <td>{record.updated_at.replace('T', ' ').slice(0, 16)}</td>
+                            <td className="admin-table__actions">
+                              <button
+                                type="button"
+                                className="btn-danger"
+                                onClick={() => removeCollectionRecord(record.id)}
+                              >
+                                删除
+                              </button>
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                    {collectionRecords.length === 0 && <p className="state-msg">这个集合还没有记录</p>}
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
         </div>
       )}
 

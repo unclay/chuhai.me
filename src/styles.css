@@ -721,6 +721,58 @@ button.tag-pill--sm {
   cursor: pointer;
 }
 
+.collection-layout {
+  display: grid;
+  grid-template-columns: 220px minmax(0, 1fr);
+  gap: 16px;
+}
+
+.collection-list {
+  display: grid;
+  gap: 8px;
+  align-content: start;
+}
+
+.collection-list__item {
+  display: grid;
+  gap: 4px;
+  text-align: left;
+  border-radius: 12px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  padding: 12px;
+  cursor: pointer;
+}
+
+.collection-list__item span {
+  color: var(--text-muted);
+  font-size: 0.82rem;
+}
+
+.collection-list__item.is-active {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.collection-detail {
+  display: grid;
+  gap: 14px;
+}
+
+.collection-json {
+  display: block;
+  max-width: 520px;
+  white-space: pre-wrap;
+  word-break: break-all;
+  font-size: 0.82rem;
+}
+
+@media (max-width: 640px) {
+  .collection-layout {
+    grid-template-columns: 1fr;
+  }
+}
+
 @media (max-width: 900px) {
   .category__grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));

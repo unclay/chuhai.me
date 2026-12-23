@@ -48,3 +48,28 @@ export type ProjectItem = {
   token_prefix: string
   created_at: string
 }
+
+export type CollectionField = {
+  name: string
+  type: string
+  required?: boolean
+  options?: string[]
+  description?: string
+}
+
+export type CollectionItem = {
+  id: number
+  name: string
+  title: string
+  schema: { fields: CollectionField[] }
+  created_at: string
+  updated_at: string
+}
+
+export type CollectionRecord = {
+  id: number
+  collection: string
+  data: Record<string, unknown>
+  created_at: string
+  updated_at: string
+}

@@ -56,6 +56,27 @@ CREATE TABLE IF NOT EXISTS note_tags (
   FOREIGN KEY (tag_id) REFERENCES tags(id) ON DELETE CASCADE
 );
 
+CREATE TABLE IF NOT EXISTS collections (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  project_id INTEGER NOT NULL,
+  name TEXT NOT NULL,
+  title TEXT NOT NULL DEFAULT '',
+  schema_json TEXT NOT NULL DEFAULT '{"fields":[]}',
+  created_at TEXT NOT NULL DEFAULT (datetime('now')),
+  updated_at TEXT NOT NULL DEFAULT (datetime('now')),
+  UNIQUE (project_id, name)
+);
+
+CREATE TABLE IF NOT EXISTS records (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  project_id INTEGER NOT NULL,
+  collection_id INTEGER NOT NULL,
+  data_json TEXT NOT NULL DEFAULT '{}',
+  created_at TEXT NOT NULL DEFAULT (datetime('now')),
+  updated_at TEXT NOT NULL DEFAULT (datetime('now')),
+  FOREIGN KEY (collection_id) REFERENCES collections(id) ON DELETE CASCADE
+);
+
 CREATE INDEX IF NOT EXISTS idx_projects_token ON projects(token_hash);
 CREATE INDEX IF NOT EXISTS idx_projects_default ON projects(is_default);
 CREATE INDEX IF NOT EXISTS idx_links_category ON links(category_id);
@@ -64,6 +85,8 @@ CREATE INDEX IF NOT EXISTS idx_links_sort ON links(project_id, category_id, sort
 CREATE INDEX IF NOT EXISTS idx_notes_updated ON notes(project_id, updated_at DESC);
 CREATE INDEX IF NOT EXISTS idx_note_tags_tag ON note_tags(tag_id);
 CREATE INDEX IF NOT EXISTS idx_tags_name ON tags(project_id, name);
+CREATE INDEX IF NOT EXISTS idx_collections_project ON collections(project_id, name);
+CREATE INDEX IF NOT EXISTS idx_records_collection ON records(project_id, collection_id, id DESC);
 `
 
 let ready: WeakMap<D1Database, Promise<void>> | null = null
@@ -231,6 +254,10 @@ async function migrateExisting(db: D1Database, secret?: string) {
 
 export async function ensureSchema(db: D1Database, env?: Pick<Env, 'ADMIN_SECRET'>): Promise<void> {
   if (!ready) ready = new WeakMap()
+  const collectionsTable = await db
+    .prepare(`SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'collections'`)
+    .first()
+  if (!collectionsTable) ready.delete(db)
   const existing = ready.get(db)
   if (existing) return existing
 

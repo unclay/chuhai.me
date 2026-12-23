@@ -1,4 +1,16 @@
 import {
+  createCollection,
+  createRecord,
+  deleteCollection,
+  deleteRecord,
+  getCollection,
+  getRecord,
+  listCollections,
+  listRecords,
+  updateCollection,
+  updateRecord,
+} from './collections'
+import {
   createCategory,
   createLink,
   createNote,
@@ -206,6 +218,124 @@ const TOOLS: ToolDef[] = [
     description: '列出当前项目的便签标签及数量。',
     inputSchema: { type: 'object', properties: {}, additionalProperties: false },
   },
+  {
+    name: 'list_collections',
+    description: '列出当前项目的动态集合，例如待办表。',
+    inputSchema: { type: 'object', properties: {}, additionalProperties: false },
+  },
+  {
+    name: 'get_collection',
+    description: '查看某个动态集合的字段定义。',
+    inputSchema: {
+      type: 'object',
+      properties: { name: { type: 'string', description: '集合名，如 todos' } },
+      required: ['name'],
+    },
+  },
+  {
+    name: 'create_collection',
+    description:
+      '在当前项目创建动态集合。fields 里每个字段包含 name、type（text/number/boolean/date/enum/json）、required、options。',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        name: { type: 'string', description: '集合名，小写字母开头，如 todos' },
+        title: { type: 'string', description: '显示名称，如 待办' },
+        fields: {
+          type: 'array',
+          description: '字段定义列表',
+          items: { type: 'object' },
+        },
+        schema: { type: 'object', description: '也可直接传 { fields: [...] }' },
+      },
+      required: ['name'],
+    },
+  },
+  {
+    name: 'update_collection',
+    description: '更新集合标题或字段定义。已有记录必须符合新 schema。',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        name: { type: 'string' },
+        title: { type: 'string' },
+        fields: { type: 'array', items: { type: 'object' } },
+        schema: { type: 'object' },
+      },
+      required: ['name'],
+    },
+  },
+  {
+    name: 'delete_collection',
+    description: '删除动态集合及其全部记录。',
+    inputSchema: {
+      type: 'object',
+      properties: { name: { type: 'string' } },
+      required: ['name'],
+    },
+  },
+  {
+    name: 'list_records',
+    description: '列出集合记录。可用 filter 做字段精确匹配，用 q 做全文搜索。',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        collection: { type: 'string', description: '集合名' },
+        filter: { type: 'object', description: '字段精确匹配，如 { "kind": "daily" }' },
+        q: { type: 'string', description: '搜索关键字' },
+      },
+      required: ['collection'],
+    },
+  },
+  {
+    name: 'get_record',
+    description: '读取集合中的一条记录。',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        collection: { type: 'string' },
+        id: { type: 'number' },
+      },
+      required: ['collection', 'id'],
+    },
+  },
+  {
+    name: 'create_record',
+    description: '向集合新增一条记录。data 必须符合该集合 schema。',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        collection: { type: 'string' },
+        data: { type: 'object' },
+      },
+      required: ['collection', 'data'],
+    },
+  },
+  {
+    name: 'update_record',
+    description: '更新集合记录。只需传入要改的字段。',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        collection: { type: 'string' },
+        id: { type: 'number' },
+        data: { type: 'object' },
+      },
+      required: ['collection', 'id', 'data'],
+    },
+  },
+  {
+    name: 'delete_record',
+    description: '删除集合中的一条记录。',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        collection: { type: 'string' },
+        id: { type: 'number' },
+      },
+      required: ['collection', 'id'],
+    },
+  },
 ]
 
 function json(body: unknown, status = 200, extra?: Record<string, string>) {
@@ -242,6 +372,23 @@ function asNumber(value: unknown): number | undefined {
 
 function asString(value: unknown): string | undefined {
   return typeof value === 'string' ? value : undefined
+}
+
+function asObject(value: unknown): Record<string, unknown> | undefined {
+  if (value && typeof value === 'object' && !Array.isArray(value)) {
+    return value as Record<string, unknown>
+  }
+  if (typeof value === 'string' && value.trim()) {
+    try {
+      const parsed = JSON.parse(value) as unknown
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+        return parsed as Record<string, unknown>
+      }
+    } catch {
+      return undefined
+    }
+  }
+  return undefined
 }
 
 async function callTool(db: D1Database, project: ProjectRow, name: string, args: Record<string, unknown>) {
@@ -355,6 +502,83 @@ async function callTool(db: D1Database, project: ProjectRow, name: string, args:
     }
     case 'list_tags':
       return { tags: await listTags(db, project.id) }
+    case 'list_collections':
+      return { collections: await listCollections(db, project.id) }
+    case 'get_collection': {
+      const collectionName = asString(args.name)?.trim()
+      if (!collectionName) throw new StoreError('name 必填')
+      return { collection: await getCollection(db, project.id, collectionName) }
+    }
+    case 'create_collection':
+      return {
+        collection: await createCollection(db, project.id, {
+          name: asString(args.name),
+          title: asString(args.title),
+          schema: args.schema,
+          fields: args.fields,
+        }),
+      }
+    case 'update_collection': {
+      const collectionName = asString(args.name)?.trim()
+      if (!collectionName) throw new StoreError('name 必填')
+      return {
+        collection: await updateCollection(db, project.id, collectionName, {
+          title: asString(args.title),
+          schema: args.schema,
+          fields: args.fields,
+        }),
+      }
+    }
+    case 'delete_collection': {
+      const collectionName = asString(args.name)?.trim()
+      if (!collectionName) throw new StoreError('name 必填')
+      await deleteCollection(db, project.id, collectionName)
+      return { ok: true }
+    }
+    case 'list_records': {
+      const collectionName = asString(args.collection)?.trim()
+      if (!collectionName) throw new StoreError('collection 必填')
+      return {
+        records: await listRecords(db, project.id, collectionName, {
+          filter: asObject(args.filter) ?? args.filter,
+          q: asString(args.q),
+        }),
+      }
+    }
+    case 'get_record': {
+      const collectionName = asString(args.collection)?.trim()
+      const id = asNumber(args.id)
+      if (!collectionName || !id) throw new StoreError('collection 和 id 必填')
+      return { record: await getRecord(db, project.id, collectionName, id) }
+    }
+    case 'create_record': {
+      const collectionName = asString(args.collection)?.trim()
+      if (!collectionName) throw new StoreError('collection 必填')
+      return {
+        record: await createRecord(db, project.id, collectionName, asObject(args.data) ?? args.data),
+      }
+    }
+    case 'update_record': {
+      const collectionName = asString(args.collection)?.trim()
+      const id = asNumber(args.id)
+      if (!collectionName || !id) throw new StoreError('collection 和 id 必填')
+      return {
+        record: await updateRecord(
+          db,
+          project.id,
+          collectionName,
+          id,
+          asObject(args.data) ?? args.data,
+        ),
+      }
+    }
+    case 'delete_record': {
+      const collectionName = asString(args.collection)?.trim()
+      const id = asNumber(args.id)
+      if (!collectionName || !id) throw new StoreError('collection 和 id 必填')
+      await deleteRecord(db, project.id, collectionName, id)
+      return { ok: true }
+    }
     default:
       throw new StoreError(`未知工具: ${name}`, 404)
   }
@@ -371,9 +595,9 @@ async function handleRpc(db: D1Database, project: ProjectRow, message: JsonRpcRe
     return rpcResult(id, {
       protocolVersion,
       capabilities: { tools: { listChanged: false } },
-      serverInfo: { name: 'chuhai-me', version: '1.1.0' },
+      serverInfo: { name: 'chuhai-me', version: '1.2.0' },
       instructions:
-        '这是出海漂流的数据 MCP。把项目 Token 拼在地址后面即可，例如 /mcp?token=<项目Token>。同一个 MCP 通过不同 Token 读写不同项目的导航、链接和便签。',
+        '这是出海漂流的数据 MCP。把项目 Token 拼在地址后面即可，例如 /mcp?token=<项目Token>。同一个 MCP 通过不同 Token 读写不同项目的导航、链接、便签和动态集合。可用 create_collection 建表，再用 create_record 写入。',
     })
   }
 

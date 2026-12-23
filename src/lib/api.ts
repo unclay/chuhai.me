@@ -112,4 +112,19 @@ export const api = {
     }),
   deleteProject: (id: number) =>
     request<{ ok: boolean }>(`/api/admin/projects/${id}`, { method: 'DELETE' }),
+  listCollections: () =>
+    request<{ collections: import('../types').CollectionItem[] }>('/api/admin/collections'),
+  getCollection: (name: string) =>
+    request<{
+      collection: import('../types').CollectionItem
+      records: import('../types').CollectionRecord[]
+    }>(`/api/admin/collections/${encodeURIComponent(name)}`),
+  deleteCollection: (name: string) =>
+    request<{ ok: boolean }>(`/api/admin/collections/${encodeURIComponent(name)}`, {
+      method: 'DELETE',
+    }),
+  deleteCollectionRecord: (name: string, id: number) =>
+    request<{ ok: boolean }>(`/api/admin/collections/${encodeURIComponent(name)}/records/${id}`, {
+      method: 'DELETE',
+    }),
 }

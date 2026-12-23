@@ -65,6 +65,22 @@ curl -X POST https://你的域名/api/v1/notes \
 
 `/api/v1` 提供项目信息、导航、分类、链接、便签的读写。
 
+### 动态集合
+
+导航和便签仍用固定表。待办这类自定义数据用集合：先定义字段，再写入记录。MCP 可用 `create_collection`、`create_record`、`list_records` 等工具。
+
+```bash
+curl -X POST https://你的域名/api/v1/collections \
+  -H "Authorization: Bearer cht_你的Token" \
+  -H "Content-Type: application/json" \
+  -d "{\"name\":\"todos\",\"title\":\"待办\",\"fields\":[{\"name\":\"title\",\"type\":\"text\",\"required\":true},{\"name\":\"kind\",\"type\":\"enum\",\"options\":[\"once\",\"daily\"],\"required\":true},{\"name\":\"due_date\",\"type\":\"date\"},{\"name\":\"done\",\"type\":\"boolean\"},{\"name\":\"done_dates\",\"type\":\"json\"}]}"
+
+curl -X POST https://你的域名/api/v1/collections/todos/records \
+  -H "Authorization: Bearer cht_你的Token" \
+  -H "Content-Type: application/json" \
+  -d "{\"data\":{\"title\":\"背单词\",\"kind\":\"daily\",\"done_dates\":[]}}"
+```
+
 ## 本地开发
 
 ```bash
