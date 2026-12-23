@@ -1,6 +1,15 @@
+import { buildEngineApiDocs, buildTableApiDocs } from './apiDocs'
 import { authenticateProjectToken, extractBearer } from './auth'
-import { isAppError } from './errors'
+import { mcpIcons } from './icon'
+import { AppError, isAppError } from './errors'
 import { writeLog } from './logs'
+import {
+  buildTablesCatalogTools,
+  parseCatalog,
+  parseTableToolName,
+  selectCatalogTables,
+  type McpCatalog,
+} from './mcpCatalog'
 import { publicProject } from './projects'
 import {
   batchCreateRecords,
@@ -35,11 +44,21 @@ type JsonRpcRequest = {
   params?: Record<string, unknown>
 }
 
-const TOOLS = [
+const ENGINE_TOOLS = [
   {
     name: 'get_project',
     description: 'Get the current authorized project. Do not pass project_id.',
     inputSchema: { type: 'object', properties: {}, additionalProperties: false },
+  },
+  {
+    name: 'get_api_docs',
+    description:
+      'Return REST API usage docs for web pages. Omit table for the project overview. Pass table after creating a table to get read/write examples.',
+    inputSchema: {
+      type: 'object',
+      properties: { table: { type: 'string', description: 'Optional table slug or id' } },
+      additionalProperties: false,
+    },
   },
   {
     name: 'list_tables',
@@ -184,6 +203,22 @@ const TOOLS = [
   },
 ]
 
+const RECORD_FALLBACK_TOOLS = ENGINE_TOOLS.filter((tool) =>
+  [
+    'list_records',
+    'get_record',
+    'create_record',
+    'update_record',
+    'delete_record',
+    'count_records',
+    'batch_create_records',
+    'batch_update_records',
+    'batch_delete_records',
+  ].includes(tool.name),
+)
+
+const RECORD_FALLBACK_NAMES = new Set(RECORD_FALLBACK_TOOLS.map((tool) => tool.name))
+
 function json(body: unknown, status = 200) {
   return new Response(JSON.stringify(body), {
     status,
@@ -230,19 +265,99 @@ function extractMcpToken(request: Request): string | undefined {
   return path ? decodeURIComponent(path) : undefined
 }
 
-async function callTool(db: D1Database, auth: AuthContext, name: string, args: Record<string, unknown>) {
+async function listCatalogTools(db: D1Database, auth: AuthContext, catalog: McpCatalog) {
+  if (catalog === 'engine') return ENGINE_TOOLS
+  const tables = await listTables(db, auth.project.id)
+  return buildTablesCatalogTools(tables, RECORD_FALLBACK_TOOLS).tools
+}
+
+async function callTableTool(
+  db: D1Database,
+  auth: AuthContext,
+  name: string,
+  args: Record<string, unknown>,
+) {
+  const parsed = parseTableToolName(name)
+  if (!parsed) return null
+  const tables = await listTables(db, auth.project.id)
+  const { exposed } = selectCatalogTables(tables)
+  const table = exposed.find((item) => item.slug === parsed.slug)
+  if (!table) return null
+
   const projectId = auth.project.id
+  switch (parsed.action) {
+    case 'list': {
+      const filterRaw = asObject(args.filter) ?? {}
+      const filter: Record<string, string> = {}
+      for (const [key, value] of Object.entries(filterRaw)) filter[key] = String(value)
+      return await listRecords(db, projectId, table.slug, {
+        limit: asNumber(args.limit),
+        cursor: asString(args.cursor),
+        filter,
+      })
+    }
+    case 'get': {
+      const row = await getTableRow(db, projectId, table.slug)
+      return { record: publicRecord(await getRecordRow(db, projectId, row.id, String(args.record_id ?? ''))) }
+    }
+    case 'create':
+      return { record: await createRecord(db, projectId, table.slug, args.data) }
+    case 'update':
+      return {
+        record: await updateRecord(db, projectId, table.slug, String(args.record_id ?? ''), args.data, 'patch'),
+      }
+    case 'delete':
+      return await deleteRecord(db, projectId, table.slug, String(args.record_id ?? ''))
+    case 'count':
+      return await countRecords(db, projectId, table.slug)
+    default:
+      return null
+  }
+}
+
+async function callTool(
+  db: D1Database,
+  auth: AuthContext,
+  catalog: McpCatalog,
+  name: string,
+  args: Record<string, unknown>,
+  origin: string,
+) {
+  const projectId = auth.project.id
+  if (catalog === 'tables') {
+    if (name === 'list_tables') return { tables: await listTables(db, projectId) }
+    const tableResult = await callTableTool(db, auth, name, args)
+    if (tableResult !== null) return tableResult
+    const tables = await listTables(db, projectId)
+    const { overflow } = selectCatalogTables(tables)
+    if (overflow.length === 0 || !RECORD_FALLBACK_NAMES.has(name)) {
+      throw new AppError('VALIDATION_ERROR', `Unknown tool: ${name}`)
+    }
+  }
   switch (name) {
     case 'get_project':
       return { project: publicProject(auth.project) }
+    case 'get_api_docs': {
+      const tableKey = asString(args.table)?.trim()
+      if (tableKey) {
+        return buildTableApiDocs(origin, publicTable(await getTableRow(db, projectId, tableKey)))
+      }
+      return buildEngineApiDocs(origin, await listTables(db, projectId))
+    }
     case 'list_tables':
       return { tables: await listTables(db, projectId) }
-    case 'get_table':
-      return { table: publicTable(await getTableRow(db, projectId, String(args.table ?? ''))) }
-    case 'create_table':
-      return { table: await createTable(db, projectId, args) }
-    case 'update_table':
-      return { table: await updateTable(db, projectId, String(args.table ?? ''), args) }
+    case 'get_table': {
+      const table = publicTable(await getTableRow(db, projectId, String(args.table ?? '')))
+      return { table, api_docs: buildTableApiDocs(origin, table) }
+    }
+    case 'create_table': {
+      const table = await createTable(db, projectId, args)
+      return { table, api_docs: buildTableApiDocs(origin, table) }
+    }
+    case 'update_table': {
+      const table = await updateTable(db, projectId, String(args.table ?? ''), args)
+      return { table, api_docs: buildTableApiDocs(origin, table) }
+    }
     case 'delete_table':
       return await deleteTable(db, projectId, String(args.table ?? ''))
     case 'list_records': {
@@ -288,31 +403,53 @@ async function callTool(db: D1Database, auth: AuthContext, name: string, args: R
     case 'batch_delete_records':
       return await batchDeleteRecords(db, projectId, String(args.table ?? ''), (args.ids as string[]) ?? [])
     default:
-      throw new Error(`Unknown tool: ${name}`)
+      throw new AppError('VALIDATION_ERROR', `Unknown tool: ${name}`)
   }
 }
 
-async function handleRpc(db: D1Database, auth: AuthContext, message: JsonRpcRequest, requestId: string) {
+async function handleRpc(
+  db: D1Database,
+  auth: AuthContext,
+  catalog: McpCatalog,
+  message: JsonRpcRequest,
+  requestId: string,
+  origin: string,
+) {
   const id = message.id ?? null
   const method = message.method
   if (!method) return rpcError(id, -32600, 'Invalid Request')
   if (method === 'initialize') {
     const requested = String(message.params?.protocolVersion ?? '')
+    const tables = catalog === 'tables' ? await listTables(db, auth.project.id) : []
+    const { overflow } = selectCatalogTables(tables)
+    const overflowHint =
+      overflow.length > 0
+        ? ` This project has more than ${tables.length - overflow.length} tables; extra tables use generic record tools and still require the table argument.`
+        : ''
     return rpcResult(id, {
       protocolVersion: SUPPORTED_VERSIONS.includes(requested) ? requested : LATEST_VERSION,
-      capabilities: { tools: { listChanged: false } },
-      serverInfo: { name: 'chuhai-data-engine', version: '2.0.0' },
+      capabilities: { tools: { listChanged: catalog === 'tables' } },
+      serverInfo: {
+        name: catalog === 'tables' ? 'chuhai-data-engine-tables' : 'chuhai-data-engine',
+        title: catalog === 'tables' ? 'Chuhai Data Tables' : 'Chuhai Data Engine',
+        version: '2.0.0',
+        description: 'Multi-project data engine with REST and MCP access.',
+        icons: mcpIcons(origin),
+        websiteUrl: origin,
+      },
       instructions:
-        'Chuhai Data Engine MCP. Authenticate with the project token. Tools operate only on the authorized project. Do not pass project_id.',
+        catalog === 'tables'
+          ? `Chuhai Data Engine table catalog. Tools are generated from tables in the authorized project. Do not pass project_id. Use /mcp without catalog=tables to create or change tables.${overflowHint}`
+          : 'Chuhai Data Engine MCP. Authenticate with the project token. Tools operate only on the authorized project. Do not pass project_id. After creating a table, call get_api_docs with that table to get REST usage for web pages. Use catalog=tables to get tools generated from existing tables.',
     })
   }
   if (method === 'ping') return rpcResult(id, {})
-  if (method === 'tools/list') return rpcResult(id, { tools: TOOLS })
+  if (method === 'tools/list') return rpcResult(id, { tools: await listCatalogTools(db, auth, catalog) })
   if (method === 'tools/call') {
     const name = String(message.params?.name ?? '')
     const args = (message.params?.arguments ?? {}) as Record<string, unknown>
     try {
-      const data = await callTool(db, auth, name, args)
+      const data = await callTool(db, auth, catalog, name, args, origin)
       await writeLog(db, {
         source: 'mcp',
         action: `mcp.${name}`,
@@ -348,11 +485,25 @@ export async function handleMcp(request: Request, env: Env, requestId: string): 
       name: 'chuhai-data-engine',
       transport: 'streamable-http',
       endpoint: '/mcp',
-      auth: 'Authorization: Bearer ch... or /mcp?token=',
+      icon: '/favicon.svg',
+      auth: 'Authorization: Bearer ch_... or /mcp?token=',
+      catalogs: {
+        engine: '/mcp?token=',
+        tables: '/mcp?token=&catalog=tables',
+      },
     })
   }
   if (request.method !== 'POST') return json({ error: 'Method Not Allowed' }, 405)
   if (!env.DB) return json({ error: 'Database is not bound' }, 503)
+
+  let catalog: McpCatalog
+  try {
+    catalog = parseCatalog(new URL(request.url))
+  } catch (err) {
+    const message = isAppError(err) ? err.message : 'Invalid catalog'
+    const status = isAppError(err) ? err.status : 400
+    return json({ error: message }, status)
+  }
 
   let auth: AuthContext
   try {
@@ -372,7 +523,7 @@ export async function handleMcp(request: Request, env: Env, requestId: string): 
   if (Array.isArray(payload)) return json(rpcError(null, -32600, 'Batch requests are not supported'), 400)
 
   const message = payload as JsonRpcRequest
-  const result = await handleRpc(env.DB, auth, message, requestId)
+  const result = await handleRpc(env.DB, auth, catalog, message, requestId, new URL(request.url).origin)
   if (message.id === undefined || result === null) {
     return new Response(null, { status: 202, headers: CORS_HEADERS })
   }

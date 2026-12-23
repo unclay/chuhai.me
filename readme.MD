@@ -11,6 +11,7 @@
 | 健康检查 | `/health` |
 | REST API | `/v1` |
 | MCP | `/mcp` |
+| 图标 | `/favicon.svg` |
 | 管理页 | `/` 或 `/admin` |
 | 管理 API | `/admin/*` |
 
@@ -45,20 +46,20 @@ curl -b cookies.txt -X POST http://127.0.0.1:8788/admin/projects \
   -d "{\"name\":\"Content Sync\",\"slug\":\"content-sync\"}"
 ```
 
-创建 Token 后，明文只返回一次。撤销后的 Token 可以删除。
+创建 Token 后，明文只返回一次。撤销后的 Token 可以删除。每个项目只保留最近 10000 条操作日志。
 
 ## REST API
 
 ```bash
-curl -H "Authorization: Bearer ch..." http://127.0.0.1:8788/v1/project
+curl -H "Authorization: Bearer ch_..." http://127.0.0.1:8788/v1/project
 
 curl -X POST http://127.0.0.1:8788/v1/tables \
-  -H "Authorization: Bearer ch..." \
+  -H "Authorization: Bearer ch_..." \
   -H "Content-Type: application/json" \
   -d "{\"name\":\"Todos\",\"slug\":\"todos\",\"schema\":{\"title\":{\"type\":\"string\",\"required\":true},\"kind\":{\"type\":\"string\"}}}"
 
 curl -X POST http://127.0.0.1:8788/v1/tables/todos/records \
-  -H "Authorization: Bearer ch..." \
+  -H "Authorization: Bearer ch_..." \
   -H "Content-Type: application/json" \
   -d "{\"data\":{\"title\":\"背单词\",\"kind\":\"daily\"}}"
 ```
@@ -71,14 +72,22 @@ curl -X POST http://127.0.0.1:8788/v1/tables/todos/records \
     "chuhai": {
       "url": "https://你的域名/mcp",
       "headers": {
-        "Authorization": "Bearer ch..."
+        "Authorization": "Bearer ch_..."
       }
     }
   }
 }
 ```
 
-也可以使用 `/mcp?token=ch...`。
+也可以使用 `/mcp?token=ch_...`。这是引擎目录，提供建表、改表和通用记录工具。建完表后可调用 `get_api_docs`，传入表 slug，获取网页读写该表的 REST 说明。
+
+如果要按项目里已经建好的表生成专用工具，使用：
+
+```text
+/mcp?token=ch_...&catalog=tables
+```
+
+例如项目里有 `todos` 表时，数据表目录会提供 `todos_list`、`todos_create` 这类工具。每个项目最多 12 张表。管理页创建 Token 后，可分别复制这两个 MCP 地址。
 
 ## 部署
 

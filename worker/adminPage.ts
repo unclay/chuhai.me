@@ -4,6 +4,8 @@ export const ADMIN_PAGE = `<!doctype html>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>数据引擎管理</title>
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+  <link rel="icon" href="/favicon.ico">
 </head>
 <body bgcolor="#ffffff" text="#000000">
   <h1>数据引擎管理</h1>
@@ -58,6 +60,7 @@ export const ADMIN_PAGE = `<!doctype html>
         <p><button type="submit">创建 Token</button></p>
       </form>
       <p id="newToken"></p>
+      <p id="newMcp"></p>
       <table border="1" cellpadding="6" cellspacing="0">
         <thead>
           <tr>
@@ -65,6 +68,7 @@ export const ADMIN_PAGE = `<!doctype html>
             <th>前缀</th>
             <th>状态</th>
             <th>最近使用</th>
+            <th>MCP 地址</th>
             <th>操作</th>
           </tr>
         </thead>
@@ -72,6 +76,7 @@ export const ADMIN_PAGE = `<!doctype html>
       </table>
 
       <h3>数据表</h3>
+      <p>每个项目最多 12 张表。引擎 MCP 用来建表改表；数据表 MCP 会按已建表生成专用工具。</p>
       <table border="1" cellpadding="6" cellspacing="0">
         <thead>
           <tr>
@@ -101,6 +106,7 @@ export const ADMIN_PAGE = `<!doctype html>
   <script>
     let csrf = '';
     let current = null;
+    const plainTokens = {};
 
     const msg = document.getElementById('msg');
     const loginBox = document.getElementById('loginBox');
@@ -108,6 +114,49 @@ export const ADMIN_PAGE = `<!doctype html>
     const detailBox = document.getElementById('detailBox');
 
     function show(text) { msg.textContent = text || ''; }
+
+    function mcpUrl(token, catalog) {
+      const url = location.origin + '/mcp?token=' + encodeURIComponent(token);
+      return catalog === 'tables' ? url + '&catalog=tables' : url;
+    }
+
+    async function copyText(text, label) {
+      try {
+        await navigator.clipboard.writeText(text);
+        show('已复制' + (label || ' MCP 地址'));
+      } catch (err) {
+        const helper = document.createElement('textarea');
+        helper.value = text;
+        helper.setAttribute('readonly', '');
+        document.body.appendChild(helper);
+        helper.select();
+        document.execCommand('copy');
+        document.body.removeChild(helper);
+        show('已复制' + (label || ' MCP 地址'));
+      }
+    }
+
+    function copyButton(token, catalog) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      const isTables = catalog === 'tables';
+      btn.textContent = isTables ? '复制数据表 MCP' : '复制引擎 MCP';
+      btn.onclick = () => copyText(mcpUrl(token, catalog), isTables ? '数据表 MCP 地址' : '引擎 MCP 地址');
+      return btn;
+    }
+
+    function mcpAddressCell(token) {
+      const wrap = document.createElement('div');
+      const engine = document.createElement('p');
+      engine.textContent = '引擎：' + mcpUrl(token) + ' ';
+      engine.appendChild(copyButton(token));
+      const tables = document.createElement('p');
+      tables.textContent = '数据表：' + mcpUrl(token, 'tables') + ' ';
+      tables.appendChild(copyButton(token, 'tables'));
+      wrap.appendChild(engine);
+      wrap.appendChild(tables);
+      return wrap;
+    }
 
     async function api(path, options = {}) {
       const headers = Object.assign({ 'Content-Type': 'application/json' }, options.headers || {});
@@ -159,7 +208,10 @@ export const ADMIN_PAGE = `<!doctype html>
       current = project;
       detailBox.hidden = false;
       document.getElementById('detailTitle').textContent = project.name + ' / ' + project.slug;
-      if (!keepNewToken) document.getElementById('newToken').textContent = '';
+      if (!keepNewToken) {
+        document.getElementById('newToken').textContent = '';
+        document.getElementById('newMcp').textContent = '';
+      }
       const [tokens, tables, logs] = await Promise.all([
         api('/admin/projects/' + project.id + '/tokens'),
         api('/admin/projects/' + project.id + '/tables'),
@@ -169,22 +221,31 @@ export const ADMIN_PAGE = `<!doctype html>
       tokenRows.innerHTML = '';
       tokens.tokens.forEach((token) => {
         const tr = document.createElement('tr');
-        tr.innerHTML = '<td></td><td></td><td></td><td></td><td></td>';
+        tr.innerHTML = '<td></td><td></td><td></td><td></td><td></td><td></td>';
         tr.children[0].textContent = token.name;
         tr.children[1].textContent = token.token_prefix;
         tr.children[2].textContent = token.status;
         tr.children[3].textContent = token.last_used_at || '-';
+        const plain = plainTokens[token.id];
+        if (token.status === 'active' && plain) {
+          tr.children[4].appendChild(mcpAddressCell(plain));
+        } else if (token.status === 'active') {
+          tr.children[4].textContent = '创建时显示，之后无法再查看完整地址';
+        } else {
+          tr.children[4].textContent = '-';
+        }
         if (token.status === 'active') {
           const btn = document.createElement('button');
           btn.type = 'button';
           btn.textContent = '撤销';
           btn.onclick = async () => {
             if (!confirm('撤销后该 Token 立即失效，确认？')) return;
+            delete plainTokens[token.id];
             await api('/admin/projects/' + project.id + '/tokens/' + token.id + '/revoke', { method: 'POST', body: '{}' });
             show('Token 已撤销');
             await openProject(current);
           };
-          tr.children[4].appendChild(btn);
+          tr.children[5].appendChild(btn);
         } else if (token.status === 'revoked') {
           const btn = document.createElement('button');
           btn.type = 'button';
@@ -192,6 +253,7 @@ export const ADMIN_PAGE = `<!doctype html>
           btn.onclick = async () => {
             if (!confirm('删除后这条 Token 记录会从列表中移除，确认？')) return;
             try {
+              delete plainTokens[token.id];
               await api('/admin/projects/' + project.id + '/tokens/' + token.id, { method: 'DELETE' });
               show('Token 已删除');
               await openProject(current);
@@ -199,7 +261,7 @@ export const ADMIN_PAGE = `<!doctype html>
               show(err.message);
             }
           };
-          tr.children[4].appendChild(btn);
+          tr.children[5].appendChild(btn);
         }
         tokenRows.appendChild(tr);
       });
@@ -278,7 +340,11 @@ export const ADMIN_PAGE = `<!doctype html>
           method: 'POST',
           body: JSON.stringify({ name: document.getElementById('tokenName').value }),
         });
+        plainTokens[data.token.id] = data.token.token;
         document.getElementById('newToken').textContent = '请立即保存 Token（只显示一次）：' + data.token.token;
+        const newMcp = document.getElementById('newMcp');
+        newMcp.innerHTML = '';
+        newMcp.appendChild(mcpAddressCell(data.token.token));
         await openProject(current, true);
       } catch (err) {
         show(err.message);

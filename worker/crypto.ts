@@ -12,7 +12,7 @@ export function requestId(): string {
 
 export function generateProjectToken(): string {
   const bytes = crypto.getRandomValues(new Uint8Array(32))
-  return `ch${toHex(bytes.buffer as ArrayBuffer)}`
+  return `ch_${toHex(bytes.buffer as ArrayBuffer)}`
 }
 
 export function tokenPrefix(token: string): string {

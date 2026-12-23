@@ -3,6 +3,8 @@ import { AppError } from './errors'
 import { assertSlug, parseJsonObject, parseSchema } from './validate'
 import type { TableRow } from './types'
 
+export const MAX_PROJECT_TABLES = 12
+
 const TABLE_SELECT =
   'SELECT id, project_id, name, slug, description, schema_json, settings_json, created_at, updated_at, deleted_at FROM data_tables'
 
@@ -39,6 +41,14 @@ export async function listTables(db: D1Database, projectId: string) {
   return (rows.results ?? []).map(publicTable)
 }
 
+export async function countProjectTables(db: D1Database, projectId: string) {
+  const row = await db
+    .prepare(`SELECT COUNT(*) AS count FROM data_tables WHERE project_id = ? AND deleted_at IS NULL`)
+    .bind(projectId)
+    .first<{ count: number }>()
+  return row?.count ?? 0
+}
+
 export async function createTable(
   db: D1Database,
   projectId: string,
@@ -49,6 +59,10 @@ export async function createTable(
   if (!name) throw new AppError('VALIDATION_ERROR', 'name is required')
   assertSlug(slug, 'slug')
   const schema = parseSchema(input.schema)
+  const tableCount = await countProjectTables(db, projectId)
+  if (tableCount >= MAX_PROJECT_TABLES) {
+    throw new AppError('VALIDATION_ERROR', `A project can have at most ${MAX_PROJECT_TABLES} tables`)
+  }
   const exists = await db
     .prepare(`SELECT id FROM data_tables WHERE project_id = ? AND slug = ? AND deleted_at IS NULL`)
     .bind(projectId, slug)

@@ -225,7 +225,7 @@ projects
 Token 生成要求：
 
 -   使用密码学安全随机数生成器。
--   建议格式：`ch<随机高熵字符串>`。
+-   建议格式：`ch_<随机高熵字符串>`。
 -   Token 明文只在创建时展示一次。
 -   数据库只保存不可逆哈希，建议使用适合高熵 Token 的
     SHA-256/HMAC-SHA-256，并使用服务端密钥进行域隔离；不得保存明文。
@@ -308,6 +308,8 @@ Token。
 
 默认不要记录完整业务数据，避免日志意外保存敏感信息。
 
+每个项目只保留最近 10000 条操作日志，超出后删除更早的记录。
+
 ------------------------------------------------------------------------
 
 ## 5. 认证与权限设计
@@ -362,7 +364,7 @@ REST API 和 MCP 使用 Project Token 认证。
 建议请求头：
 
 ``` http
-Authorization: Bearer chxxxxxxxxx
+Authorization: Bearer ch_xxxxxxxxx
 ```
 
 认证流程：
@@ -412,7 +414,7 @@ https://chuhai.cyou/v1
 请求头：
 
 ``` http
-Authorization: Bearer chxxxxxxxxx
+Authorization: Bearer ch_xxxxxxxxx
 Content-Type: application/json
 ```
 
@@ -576,6 +578,13 @@ https://chuhai.cyou/mcp
 
 MCP 与 REST API 共用核心服务，不单独绕过数据权限。
 
+同一 Token 可通过 `catalog` 选择工具目录：
+
+-   `/mcp?token=...` 或 `catalog=engine`：底层引擎工具，负责建表、改表和通用记录读写。
+-   `/mcp?token=...&catalog=tables`：按当前项目已创建的数据表动态生成专用工具。
+
+`catalog` 只切换工具目录，不改变 Token 权限。每个项目最多 12 张数据表，数据表目录最多为 12 张表生成专用工具。
+
 ### 7.2 MCP 认证
 
 MCP 客户端连接时使用 Project Token 认证。具体 Header 传递方式应遵循所选
@@ -591,6 +600,7 @@ MCP SDK 和客户端的远程连接规范。
   Tool            说明
   --------------- ------------------------
   `get_project`   获取当前授权项目的信息
+  `get_api_docs`  返回网页调用 REST 接口的说明。不传 table 时返回项目总览；传入 table 时返回该表的读写示例
 
 #### 数据表工具
 
@@ -620,6 +630,24 @@ MCP SDK 和客户端的远程连接规范。
   `batch_create_records`   批量创建记录
   `batch_update_records`   批量更新记录
   `batch_delete_records`   批量删除记录
+
+#### 数据表目录工具
+
+`catalog=tables` 时，不再返回建表、改表工具。服务端按当前项目已有表动态生成：
+
+  Tool 形态              说明
+  ---------------------- --------------------------------
+  `list_tables`          列出当前项目数据表
+  `{slug}_list`          查询该表记录
+  `{slug}_get`           获取该表单条记录
+  `{slug}_create`        在该表创建记录
+  `{slug}_update`        更新该表记录
+  `{slug}_delete`        删除该表记录
+  `{slug}_count`         统计该表记录数
+
+建表、改表、删表仍使用默认引擎目录。表结构变化后，数据表目录的工具列表会随之变化。
+
+引擎目录在 `create_table`、`update_table`、`get_table` 的结果中附带 `api_docs`，说明网页如何用 `/v1` 读写该表。文档中的 Token 只保留占位符，不返回明文。
 
 ### 7.4 Tool 参数设计原则
 

@@ -3,6 +3,7 @@ import { cors } from 'hono/cors'
 import admin from './admin'
 import { ADMIN_PAGE } from './adminPage'
 import { requestId } from './crypto'
+import { iconResponse } from './icon'
 import { handleMcp } from './mcp'
 import { ensureSchema } from './schema'
 import type { Env } from './types'
@@ -39,6 +40,10 @@ app.use('*', async (c, next) => {
   if (c.env.DB) await ensureSchema(c.env.DB)
   await next()
 })
+
+app.get('/favicon.ico', () => iconResponse())
+app.get('/favicon.svg', () => iconResponse())
+app.get('/icon.svg', () => iconResponse())
 
 app.get('/health', (c) =>
   c.json({
