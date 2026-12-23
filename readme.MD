@@ -86,4 +86,6 @@ curl -X POST http://127.0.0.1:8788/v1/tables/todos/records \
 npx wrangler deploy
 ```
 
+如果用 Cloudflare Git 自动部署，构建命令可以留空，也可以继续用原来的 `npm run build`。现在没有前端打包，这个命令只会做类型检查。部署命令保持 `npx wrangler deploy`。
+
 D1 仍按原来的 `[[d1_databases]]` 自动绑定，不用改 database_id。首次请求会自动建新引擎表。旧导航/便签表如果还在库里，不会再被使用。
