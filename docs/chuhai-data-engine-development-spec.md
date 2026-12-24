@@ -194,7 +194,8 @@ projects
   id            UUID           项目唯一 ID
   name          VARCHAR(120)   项目名称
   slug          VARCHAR(80)    项目标识，项目内唯一
-  description   TEXT           项目说明
+  description   TEXT           按数据表自动汇总的用途说明
+  user_note     TEXT           用户补充说明
   status        VARCHAR(20)    active / disabled
   created_at    TIMESTAMPTZ    创建时间
   updated_at    TIMESTAMPTZ    更新时间
@@ -581,7 +582,7 @@ MCP 与 REST API 共用核心服务，不单独绕过数据权限。
 
 Token 分为两类：
 
--   全局 Token：`chg_...`。一个 MCP 地址即可管理全部项目。操作某个项目的表时必须传 `project`，值为项目 slug 或 id。全局 Token 还可生成、列出、撤销项目用表 Token。
+-   全局 Token：`chg_...`。一个 MCP 地址即可管理全部项目。每个项目的用途说明按数据表自动汇总，用户可再写补充说明。全局 MCP 应先列出项目，按用途、补充说明和表摘要自行选择目标项目，再传 `project`（slug 或 id）操作该项目的表。全局 Token 还可生成、列出、撤销项目用表 Token，并可用 `refresh_project_description` 重新汇总用途说明。
 -   项目用表 Token：`ch_...`。只绑定一个项目，给网站或单独 MCP 使用。
 
 项目用表 Token 可通过 `catalog` 选择工具目录：

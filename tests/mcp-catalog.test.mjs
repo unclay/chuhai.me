@@ -47,7 +47,7 @@ test('mcp catalogs and table limits', async (t) => {
   const project = await json('/admin/projects', {
     method: 'POST',
     headers: adminHeaders,
-    body: JSON.stringify({ name: 'MCP Catalog', slug: `mcp-cat-${Date.now()}` }),
+    body: JSON.stringify({ name: 'MCP Catalog', slug: `mcp-cat-${Date.now()}`, description: 'MCP catalog test project' }),
   })
   assert.equal(project.body.success, true)
 

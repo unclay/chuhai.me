@@ -50,7 +50,8 @@ export const ADMIN_PAGE = `<!doctype html>
     <form id="projectForm">
       <p>名称 <input id="projectName" required></p>
       <p>标识 slug <input id="projectSlug" required placeholder="content-sync"></p>
-      <p>说明 <input id="projectDesc"></p>
+      <p>补充说明 <input id="projectDesc" placeholder="可选。强调这个项目特别用来做什么"></p>
+      <p>用途说明会按数据表自动汇总。这里只写你要强调的补充。</p>
       <p><button type="submit">创建项目</button></p>
     </form>
     <hr>
@@ -61,6 +62,7 @@ export const ADMIN_PAGE = `<!doctype html>
         <tr>
           <th>名称</th>
           <th>slug</th>
+          <th>用途说明</th>
           <th>状态</th>
           <th>操作</th>
         </tr>
@@ -71,6 +73,14 @@ export const ADMIN_PAGE = `<!doctype html>
     <div id="detailBox" hidden>
       <hr>
       <h2 id="detailTitle">项目详情</h2>
+      <p id="projectAutoDesc"></p>
+      <form id="projectDescForm">
+        <p>补充说明 <input id="projectDetailDesc" placeholder="可选。强调这个项目特别用来做什么"></p>
+        <p>
+          <button type="submit">保存补充说明</button>
+          <button id="refreshProjectDescBtn" type="button">按数据表重新汇总</button>
+        </p>
+      </form>
       <p>
         <button id="disableBtn" type="button">禁用 / 启用</button>
         <button id="deleteProjectBtn" type="button">删除项目</button>
@@ -279,15 +289,16 @@ export const ADMIN_PAGE = `<!doctype html>
       rows.innerHTML = '';
       data.projects.forEach((project) => {
         const tr = document.createElement('tr');
-        tr.innerHTML = '<td></td><td></td><td></td><td></td>';
+        tr.innerHTML = '<td></td><td></td><td></td><td></td><td></td>';
         tr.children[0].textContent = project.name;
         tr.children[1].textContent = project.slug;
-        tr.children[2].textContent = project.status;
+        tr.children[2].textContent = project.purpose || project.description || '尚未汇总用途说明';
+        tr.children[3].textContent = project.status;
         const btn = document.createElement('button');
         btn.type = 'button';
         btn.textContent = '管理';
         btn.onclick = () => openProject(project);
-        tr.children[3].appendChild(btn);
+        tr.children[4].appendChild(btn);
         rows.appendChild(tr);
       });
     }
@@ -296,6 +307,8 @@ export const ADMIN_PAGE = `<!doctype html>
       current = project;
       detailBox.hidden = false;
       document.getElementById('detailTitle').textContent = project.name + ' / ' + project.slug;
+      document.getElementById('projectAutoDesc').textContent = '用途说明：' + (project.description || '尚未汇总');
+      document.getElementById('projectDetailDesc').value = project.user_note || '';
       if (!keepNewToken) {
         document.getElementById('newToken').textContent = '';
         document.getElementById('newMcp').textContent = '';
@@ -427,7 +440,7 @@ export const ADMIN_PAGE = `<!doctype html>
           body: JSON.stringify({
             name: document.getElementById('projectName').value,
             slug: document.getElementById('projectSlug').value,
-            description: document.getElementById('projectDesc').value,
+            user_note: document.getElementById('projectDesc').value,
           }),
         });
         e.target.reset();
@@ -452,6 +465,37 @@ export const ADMIN_PAGE = `<!doctype html>
         newMcp.innerHTML = '';
         newMcp.appendChild(mcpAddressCell(data.token.token));
         await openProject(current, true);
+      } catch (err) {
+        show(err.message);
+      }
+    };
+
+    document.getElementById('projectDescForm').onsubmit = async (e) => {
+      e.preventDefault();
+      if (!current) return;
+      try {
+        current = (await api('/admin/projects/' + current.id, {
+          method: 'PATCH',
+          body: JSON.stringify({ user_note: document.getElementById('projectDetailDesc').value }),
+        })).project;
+        await loadProjects();
+        await openProject(current, true);
+        show('补充说明已保存');
+      } catch (err) {
+        show(err.message);
+      }
+    };
+
+    document.getElementById('refreshProjectDescBtn').onclick = async () => {
+      if (!current) return;
+      try {
+        current = (await api('/admin/projects/' + current.id + '/refresh-description', {
+          method: 'POST',
+          body: '{}',
+        })).project;
+        await loadProjects();
+        await openProject(current, true);
+        show('用途说明已按数据表重新汇总');
       } catch (err) {
         show(err.message);
       }

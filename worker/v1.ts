@@ -15,6 +15,7 @@ import {
   publicRecord,
   updateRecord,
 } from './records'
+import { refreshProjectDescription } from './projects'
 import { createTable, deleteTable, getTableRow, listTables, publicTable, updateTable } from './tables'
 import type { AuthContext, Env } from './types'
 import { AppError } from './errors'
@@ -57,6 +58,7 @@ v1.post('/tables', async (c) => {
   try {
     const body = await c.req.json()
     const table = await createTable(c.env.DB!, c.get('auth').project.id, body)
+    await refreshProjectDescription(c.env.DB!, c.get('auth').project.id)
     await writeLog(c.env.DB!, {
       source: 'rest',
       action: 'table.create',
@@ -83,7 +85,9 @@ v1.get('/tables/:table', async (c) => {
 v1.patch('/tables/:table', async (c) => {
   try {
     const body = await c.req.json()
-    return ok(c, { table: await updateTable(c.env.DB!, c.get('auth').project.id, c.req.param('table'), body) })
+    const table = await updateTable(c.env.DB!, c.get('auth').project.id, c.req.param('table'), body)
+    await refreshProjectDescription(c.env.DB!, c.get('auth').project.id)
+    return ok(c, { table })
   } catch (err) {
     return fail(c, err)
   }
@@ -91,7 +95,9 @@ v1.patch('/tables/:table', async (c) => {
 
 v1.delete('/tables/:table', async (c) => {
   try {
-    return ok(c, await deleteTable(c.env.DB!, c.get('auth').project.id, c.req.param('table')))
+    const result = await deleteTable(c.env.DB!, c.get('auth').project.id, c.req.param('table'))
+    await refreshProjectDescription(c.env.DB!, c.get('auth').project.id)
+    return ok(c, result)
   } catch (err) {
     return fail(c, err)
   }

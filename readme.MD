@@ -11,7 +11,7 @@
 | 健康检查 | `/health` |
 | REST API | `/v1` |
 | MCP | `/mcp` |
-| 图标 | `/favicon.svg` |
+| 图标 | `/favicon.svg`，源文件 `assets/icon.svg` |
 | 管理页 | `/` 或 `/admin` |
 | 管理 API | `/admin/*` |
 
@@ -43,7 +43,7 @@ curl -c cookies.txt -X POST http://127.0.0.1:8788/admin/login \
 curl -b cookies.txt -X POST http://127.0.0.1:8788/admin/projects \
   -H "Content-Type: application/json" \
   -H "X-CSRF-Token: <csrf_token>" \
-  -d "{\"name\":\"Content Sync\",\"slug\":\"content-sync\"}"
+  -d "{\"name\":\"Content Sync\",\"slug\":\"content-sync\",\"user_note\":\"同步站点内容\"}"
 ```
 
 管理页可以创建全局 Token 和项目用表 Token。登录后可以随时复制完整 MCP 地址。撤销后的 Token 可以删除。每个项目只保留最近 10000 条操作日志。
@@ -87,7 +87,7 @@ curl -X POST http://127.0.0.1:8788/v1/tables/todos/records \
 /mcp?token=chg_...
 ```
 
-全局 MCP 可以管项目、管项目表、生成项目用表 Token。操作某个项目的表时，工具参数里要传 `project`，值为项目 slug 或 id。
+全局 MCP 可以管项目、管项目表、生成项目用表 Token。用途说明会按数据表自动汇总，建表改表后会更新。你也可以再写一段补充说明。MCP 会先读这些说明和表摘要，自己判断该改哪个项目；操作某个项目的表时，工具参数里要传 `project`，值为项目 slug 或 id。
 
 项目用表 Token 仍可单独创建，给网站或单独 MCP 使用：
 

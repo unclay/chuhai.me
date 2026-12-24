@@ -10,6 +10,7 @@ export type ProjectRow = {
   name: string
   slug: string
   description: string
+  user_note?: string
   status: string
   created_at: string
   updated_at: string

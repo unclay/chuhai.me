@@ -4,6 +4,7 @@ CREATE TABLE IF NOT EXISTS projects (
   name TEXT NOT NULL,
   slug TEXT NOT NULL UNIQUE,
   description TEXT NOT NULL DEFAULT '',
+  user_note TEXT NOT NULL DEFAULT '',
   status TEXT NOT NULL DEFAULT 'active',
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL,
@@ -108,6 +109,18 @@ async function tableColumns(db: D1Database, table: string): Promise<Set<string>>
   return new Set((rows.results ?? []).map((row) => row.name))
 }
 
+async function migrateProjectUserNote(db: D1Database): Promise<void> {
+  const table = await db
+    .prepare(`SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'projects'`)
+    .first<{ name: string }>()
+  if (!table) return
+  const cols = await tableColumns(db, 'projects')
+  if (!cols.has('user_note')) {
+    await db.prepare(`ALTER TABLE projects ADD COLUMN user_note TEXT NOT NULL DEFAULT ''`).run()
+    await db.prepare(`UPDATE projects SET user_note = description WHERE description != '' AND user_note = ''`).run()
+  }
+}
+
 async function migrateTokenCipher(db: D1Database): Promise<void> {
   const table = await db
     .prepare(`SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'project_tokens'`)
@@ -150,6 +163,7 @@ export async function ensureSchema(db: D1Database): Promise<void> {
       .filter(Boolean)
       .map((sql) => db.prepare(sql))
     await db.batch(statements)
+    await migrateProjectUserNote(db)
     await migrateTokenCipher(db)
   })()
 

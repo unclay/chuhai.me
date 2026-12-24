@@ -165,7 +165,7 @@ export async function authenticateProjectToken(
 
   const project = await db
     .prepare(
-      `SELECT id, name, slug, description, status, created_at, updated_at, deleted_at
+      `SELECT id, name, slug, description, user_note, status, created_at, updated_at, deleted_at
        FROM projects WHERE id = ?`,
     )
     .bind(token.project_id)

@@ -10,7 +10,15 @@ import {
   selectCatalogTables,
   type McpCatalog,
 } from './mcpCatalog'
-import { createProject, deleteProject, getProjectByKey, listProjects, publicProject, updateProject } from './projects'
+import {
+  createProject,
+  deleteProject,
+  getProjectByKey,
+  listProjects,
+  publicProject,
+  refreshProjectDescription,
+  updateProject,
+} from './projects'
 import {
   createProjectToken,
   deleteProjectToken,
@@ -53,7 +61,8 @@ type JsonRpcRequest = {
 const GLOBAL_ADMIN_TOOLS = [
   {
     name: 'list_projects',
-    description: 'List all projects. Global token only.',
+    description:
+      'List all projects with auto-generated purpose descriptions, user supplements, and table summaries. Call this first, then choose the project whose purpose matches the user request. Do not ask the user which project to use when one purpose clearly matches.',
     inputSchema: { type: 'object', properties: {}, additionalProperties: false },
   },
   {
@@ -64,21 +73,41 @@ const GLOBAL_ADMIN_TOOLS = [
       properties: {
         name: { type: 'string' },
         slug: { type: 'string' },
-        description: { type: 'string' },
+        description: {
+          type: 'string',
+          description: 'Optional user supplement. The purpose description is generated from the project tables.',
+        },
+        user_note: {
+          type: 'string',
+          description: 'Optional user supplement that should be kept when the purpose description is refreshed.',
+        },
       },
       required: ['name', 'slug'],
     },
   },
   {
     name: 'update_project',
-    description: 'Update a project name, description, or status. Requires project key.',
+    description: 'Update a project name, user supplement, or status. Requires project key. Use user_note for the user-emphasized supplement.',
     inputSchema: {
       type: 'object',
       properties: {
-        project: { type: 'string', description: 'Project slug or id' },
+        project: { type: 'string', description: 'Project slug or id chosen from list_projects descriptions. Do not ask the user when one project clearly matches.' },
         name: { type: 'string' },
-        description: { type: 'string' },
+        description: { type: 'string', description: 'Alias of user_note. Stored as the user supplement.' },
+        user_note: { type: 'string', description: 'User-emphasized supplement kept when the purpose description is refreshed.' },
         status: { type: 'string', description: 'active or disabled' },
+      },
+      required: ['project'],
+    },
+  },
+  {
+    name: 'refresh_project_description',
+    description:
+      'Regenerate a concise project purpose description from the current tables, then keep the user supplement. Requires project key.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        project: { type: 'string', description: 'Project slug or id chosen from list_projects descriptions. Do not ask the user when one project clearly matches.' },
       },
       required: ['project'],
     },
@@ -88,7 +117,7 @@ const GLOBAL_ADMIN_TOOLS = [
     description: 'Soft-delete a project and revoke its table-use tokens. Requires project key.',
     inputSchema: {
       type: 'object',
-      properties: { project: { type: 'string', description: 'Project slug or id' } },
+      properties: { project: { type: 'string', description: 'Project slug or id chosen from list_projects descriptions. Do not ask the user when one project clearly matches.' } },
       required: ['project'],
     },
   },
@@ -97,7 +126,7 @@ const GLOBAL_ADMIN_TOOLS = [
     description: 'List table-use tokens for a project. Requires project key.',
     inputSchema: {
       type: 'object',
-      properties: { project: { type: 'string', description: 'Project slug or id' } },
+      properties: { project: { type: 'string', description: 'Project slug or id chosen from list_projects descriptions. Do not ask the user when one project clearly matches.' } },
       required: ['project'],
     },
   },
@@ -107,7 +136,7 @@ const GLOBAL_ADMIN_TOOLS = [
     inputSchema: {
       type: 'object',
       properties: {
-        project: { type: 'string', description: 'Project slug or id' },
+        project: { type: 'string', description: 'Project slug or id chosen from list_projects descriptions. Do not ask the user when one project clearly matches.' },
         name: { type: 'string' },
       },
       required: ['project'],
@@ -119,7 +148,7 @@ const GLOBAL_ADMIN_TOOLS = [
     inputSchema: {
       type: 'object',
       properties: {
-        project: { type: 'string', description: 'Project slug or id' },
+        project: { type: 'string', description: 'Project slug or id chosen from list_projects descriptions. Do not ask the user when one project clearly matches.' },
         token_id: { type: 'string' },
       },
       required: ['project', 'token_id'],
@@ -131,7 +160,7 @@ const GLOBAL_ADMIN_TOOLS = [
     inputSchema: {
       type: 'object',
       properties: {
-        project: { type: 'string', description: 'Project slug or id' },
+        project: { type: 'string', description: 'Project slug or id chosen from list_projects descriptions. Do not ask the user when one project clearly matches.' },
         token_id: { type: 'string' },
       },
       required: ['project', 'token_id'],
@@ -324,11 +353,11 @@ function withProjectArg(tool: (typeof ENGINE_TOOLS)[number]) {
   }
   return {
     ...tool,
-    description: `${tool.description} Requires project slug or id.`,
+    description: `${tool.description} Requires project slug or id. Choose it from list_projects descriptions; do not ask the user when one project clearly matches.`,
     inputSchema: {
       ...schema,
       properties: {
-        project: { type: 'string', description: 'Project slug or id' },
+        project: { type: 'string', description: 'Project slug or id chosen from list_projects descriptions. Do not ask the user when one project clearly matches.' },
         ...(schema.properties ?? {}),
       },
       required: ['project', ...(schema.required ?? [])],
@@ -468,13 +497,34 @@ async function callTool(
   }
   if (auth.kind === 'global' && GLOBAL_ADMIN_NAMES.has(name)) {
     switch (name) {
-      case 'list_projects':
-        return { projects: await listProjects(db) }
+      case 'list_projects': {
+        const projects = await listProjects(db)
+        const detailed = []
+        for (const project of projects) {
+          const tables = await listTables(db, project.id)
+          detailed.push({
+            ...project,
+            tables: tables.map((table) => ({
+              slug: table.slug,
+              name: table.name,
+              description: table.description,
+            })),
+          })
+        }
+        return {
+          projects: detailed,
+          hint: 'Choose the project whose purpose, user_note, and tables match the user request. Ask the user only if two or more projects fit equally. If a purpose looks outdated, call refresh_project_description.',
+        }
+      }
       case 'create_project':
         return { project: await createProject(db, args) }
       case 'update_project': {
         const project = await resolveMcpProject(db, auth, args, catalogProject)
         return { project: await updateProject(db, project.id, args) }
+      }
+      case 'refresh_project_description': {
+        const project = await resolveMcpProject(db, auth, args, catalogProject)
+        return { project: await refreshProjectDescription(db, project.id) }
       }
       case 'delete_project': {
         const project = await resolveMcpProject(db, auth, args, catalogProject)
@@ -530,14 +580,19 @@ async function callTool(
     }
     case 'create_table': {
       const table = await createTable(db, projectId, args)
-      return { table, api_docs: buildTableApiDocs(origin, table) }
+      const project = await refreshProjectDescription(db, projectId)
+      return { table, project, api_docs: buildTableApiDocs(origin, table) }
     }
     case 'update_table': {
       const table = await updateTable(db, projectId, String(args.table ?? ''), args)
-      return { table, api_docs: buildTableApiDocs(origin, table) }
+      const project = await refreshProjectDescription(db, projectId)
+      return { table, project, api_docs: buildTableApiDocs(origin, table) }
     }
-    case 'delete_table':
-      return await deleteTable(db, projectId, String(args.table ?? ''))
+    case 'delete_table': {
+      const result = await deleteTable(db, projectId, String(args.table ?? ''))
+      const project = await refreshProjectDescription(db, projectId)
+      return { ...result, project }
+    }
     case 'list_records': {
       const filterRaw = asObject(args.filter) ?? {}
       const filter: Record<string, string> = {}
@@ -630,7 +685,7 @@ async function handleRpc(
       },
       instructions:
         auth.kind === 'global'
-          ? 'Chuhai Data Engine global MCP. Manage projects, project tables, and table-use tokens. Pass project as the project slug or id for table and record tools. Do not put this global token in a public website.'
+          ? 'Chuhai Data Engine global MCP. Manage projects, project tables, and table-use tokens. First call list_projects. Each project has an auto-generated purpose description from its tables, plus an optional user_note supplement. Match the user request to purpose and user_note, then pass the matching project slug. Do not ask the user which project to use when one project clearly matches. After creating or changing tables, the purpose description is refreshed automatically. Use update_project with user_note when the user wants to emphasize extra purpose. Ask only if two or more projects fit equally. Do not put this global token in a public website.'
           : catalog === 'tables'
             ? `Chuhai Data Engine table catalog. Tools are generated from tables in the authorized project. Do not pass project_id. Use /mcp without catalog=tables to create or change tables.${overflowHint}`
             : 'Chuhai Data Engine MCP. Authenticate with the project table-use token. Tools operate only on the authorized project. Do not pass project_id. After creating a table, call get_api_docs with that table to get REST usage for web pages. Use catalog=tables to get tools generated from existing tables.',

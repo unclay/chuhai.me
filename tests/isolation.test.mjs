@@ -38,12 +38,12 @@ test('project isolation and token auth', async (t) => {
   const projectA = await json('/admin/projects', {
     method: 'POST',
     headers: adminHeaders,
-    body: JSON.stringify({ name: 'A', slug: slugA }),
+    body: JSON.stringify({ name: 'A', slug: slugA, description: 'isolation project A' }),
   })
   const projectB = await json('/admin/projects', {
     method: 'POST',
     headers: adminHeaders,
-    body: JSON.stringify({ name: 'B', slug: slugB }),
+    body: JSON.stringify({ name: 'B', slug: slugB, description: 'isolation project B' }),
   })
   assert.equal(projectA.body.success, true)
   assert.equal(projectB.body.success, true)

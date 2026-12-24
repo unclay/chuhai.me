@@ -1,12 +1,15 @@
 export const ICON_SVG = `<?xml version="1.0" encoding="UTF-8"?>
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-label="Chuhai Data Engine">
   <rect width="64" height="64" rx="14" fill="#0F6E6B"/>
-  <rect x="15" y="13" width="34" height="11" rx="3" fill="#FFFFFF"/>
-  <rect x="15" y="27" width="34" height="11" rx="3" fill="#D7F3F1"/>
-  <rect x="15" y="41" width="34" height="11" rx="3" fill="#FFFFFF"/>
-  <circle cx="22" cy="18.5" r="2" fill="#0F6E6B"/>
-  <circle cx="22" cy="32.5" r="2" fill="#0F6E6B"/>
-  <circle cx="22" cy="46.5" r="2" fill="#0F6E6B"/>
+  <rect x="13" y="12" width="30" height="10" rx="3" fill="#FFFFFF"/>
+  <rect x="13" y="27" width="30" height="10" rx="3" fill="#D7F3F1"/>
+  <rect x="13" y="42" width="30" height="10" rx="3" fill="#FFFFFF"/>
+  <circle cx="19.5" cy="17" r="1.8" fill="#0F6E6B"/>
+  <circle cx="19.5" cy="32" r="1.8" fill="#0F6E6B"/>
+  <circle cx="19.5" cy="47" r="1.8" fill="#0F6E6B"/>
+  <circle cx="49" cy="32" r="7.5" fill="#FFFFFF"/>
+  <circle cx="49" cy="32" r="3" fill="#0F6E6B"/>
+  <rect x="43.8" y="30.7" width="3.4" height="2.6" rx="1.3" fill="#FFFFFF"/>
 </svg>
 `
 

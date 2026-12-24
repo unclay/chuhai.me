@@ -18,7 +18,15 @@ import {
 } from './auth'
 import { fail, ok, clientIp } from './http'
 import { listLogs } from './logs'
-import { createProject, deleteProject, getProject, listProjects, publicProject, updateProject } from './projects'
+import {
+  createProject,
+  deleteProject,
+  getProject,
+  listProjects,
+  publicProject,
+  refreshProjectDescription,
+  updateProject,
+} from './projects'
 import { createGlobalToken, deleteGlobalToken, listGlobalTokens, revokeGlobalToken } from './globalTokens'
 import { createProjectToken, deleteProjectToken, listProjectTokens, revokeProjectToken } from './projectTokens'
 import { listTables } from './tables'
@@ -156,7 +164,7 @@ admin.get('/projects', async (c) => {
 
 admin.post('/projects', async (c) => {
   try {
-    const body = await c.req.json<{ name?: string; slug?: string; description?: string }>()
+    const body = await c.req.json<{ name?: string; slug?: string; description?: string; user_note?: string }>()
     return ok(c, { project: await createProject(c.env.DB!, body) }, 201)
   } catch (err) {
     return fail(c, err)
@@ -173,8 +181,16 @@ admin.get('/projects/:id', async (c) => {
 
 admin.patch('/projects/:id', async (c) => {
   try {
-    const body = await c.req.json<{ name?: string; description?: string; status?: string }>()
+    const body = await c.req.json<{ name?: string; description?: string; user_note?: string; status?: string }>()
     return ok(c, { project: await updateProject(c.env.DB!, c.req.param('id'), body) })
+  } catch (err) {
+    return fail(c, err)
+  }
+})
+
+admin.post('/projects/:id/refresh-description', async (c) => {
+  try {
+    return ok(c, { project: await refreshProjectDescription(c.env.DB!, c.req.param('id')) })
   } catch (err) {
     return fail(c, err)
   }
